@@ -1,0 +1,14 @@
+{
+    "name": "twiggy",
+    "version": "1.0.0",
+    "private": true,
+    "workspaces": [
+        "apps/*"
+    ],
+    "scripts": {
+        "dev:api": "npm --workspace twiggy-api run dev",
+        "start": "npm --workspace twiggy-api run start",
+        "test": "npm --workspace twiggy-api run test",
+        "prisma:generate": "npm --workspace twiggy-api run prisma:generate"
+    }
+}
