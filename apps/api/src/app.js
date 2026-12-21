@@ -1,7 +1,18 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { loadConfig } from './config/env.js';
+import { prisma } from './db/client.js';
+import { HttpError, errorBody } from './auth/errors.js';
+import { createAuthService } from './auth/service.js';
+import { createRequireAuth } from './auth/middleware.js';
+import { createAuthRouter } from './auth/routes.js';
 
-export function createApp({ logger } = {}) {
+export function createApp({
+  logger,
+  db = prisma,
+  config = loadConfig(),
+  now = () => new Date(),
+} = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -13,7 +24,7 @@ export function createApp({ logger } = {}) {
       limit: 100,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      message: { error: 'Too many requests, please try again later.' },
+      message: errorBody(429, 'RATE_LIMITED', 'Too many requests, please try again later.'),
     })
   );
 
@@ -25,8 +36,12 @@ export function createApp({ logger } = {}) {
     });
   });
 
+  const authService = createAuthService({ db, config, now });
+  const requireAuth = createRequireAuth({ db, now });
+  app.use(createAuthRouter({ service: authService, requireAuth }));
+
   app.use((req, res) => {
-    res.status(404).json({ error: 'Not found' });
+    res.status(404).json(errorBody(404, 'NOT_FOUND', 'Not found'));
   });
 
   app.use((err, req, res, next) => {
@@ -39,9 +54,24 @@ export function createApp({ logger } = {}) {
       logger?.error({ err }, 'Request failed');
     }
 
-    res.status(status).json({
-      error: status >= 500 ? 'Internal server error' : err.message || 'Request failed',
-    });
+    const code =
+      err instanceof HttpError
+        ? err.code
+        : status >= 500
+          ? 'INTERNAL_ERROR'
+          : err.type === 'entity.parse.failed'
+            ? 'VALIDATION_FAILED'
+            : typeof err.code === 'string'
+              ? err.code
+              : 'REQUEST_FAILED';
+
+    res.status(status).json(
+      errorBody(
+        status,
+        code,
+        status >= 500 ? 'Internal server error' : err.message || 'Request failed'
+      )
+    );
   });
 
   return app;

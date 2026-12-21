@@ -2,6 +2,7 @@
     "name": "twiggy",
     "version": "1.0.0",
     "private": true,
+    "type": "module",
     "workspaces": [
         "apps/*"
     ],
@@ -9,6 +10,12 @@
         "dev:api": "npm --workspace twiggy-api run dev",
         "start": "npm --workspace twiggy-api run start",
         "test": "npm --workspace twiggy-api run test",
-        "prisma:generate": "npm --workspace twiggy-api run prisma:generate"
+        "prisma:generate": "npm --workspace twiggy-api run prisma:generate",
+        "db:generate": "npm --workspace twiggy-api run prisma:generate",
+        "db:migrate": "npm --workspace twiggy-api run db:migrate",
+        "db:deploy": "npm --workspace twiggy-api run db:deploy",
+        "db:seed": "npm --workspace twiggy-api run db:seed",
+        "db:studio": "npm --workspace twiggy-api run db:studio",
+        "inspect:data": "node scripts/inspect-data.js"
     }
 }
