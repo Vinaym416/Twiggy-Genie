@@ -5,7 +5,7 @@
     "scripts": {
         "dev": "node --watch src/server.js",
         "start": "node src/server.js",
-        "test": "node --test",
+        "test": "node --test --test-concurrency=1",
         "nodemon": "nodemon src/server.js",
         "prisma:generate": "prisma generate",
         "db:migrate": "prisma migrate dev",

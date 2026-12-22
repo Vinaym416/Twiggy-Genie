@@ -6,6 +6,8 @@ import { HttpError, errorBody } from './auth/errors.js';
 import { createAuthService } from './auth/service.js';
 import { createRequireAuth } from './auth/middleware.js';
 import { createAuthRouter } from './auth/routes.js';
+import { createCommerceService } from './commerce/service.js';
+import { createCommerceRouter } from './commerce/routes.js';
 
 export function createApp({
   logger,
@@ -39,6 +41,9 @@ export function createApp({
   const authService = createAuthService({ db, config, now });
   const requireAuth = createRequireAuth({ db, now });
   app.use(createAuthRouter({ service: authService, requireAuth }));
+
+  const commerceService = createCommerceService({ db });
+  app.use(createCommerceRouter({ service: commerceService, requireAuth }));
 
   app.use((req, res) => {
     res.status(404).json(errorBody(404, 'NOT_FOUND', 'Not found'));
