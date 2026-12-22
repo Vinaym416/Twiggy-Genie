@@ -8,6 +8,17 @@ import { createRequireAuth } from './auth/middleware.js';
 import { createAuthRouter } from './auth/routes.js';
 import { createCommerceService } from './commerce/service.js';
 import { createCommerceRouter } from './commerce/routes.js';
+import { createRequestIdMiddleware } from './middleware/request-id.js';
+
+function safeErrorName(err) {
+  return typeof err?.name === 'string' ? err.name.slice(0, 64) : 'Error';
+}
+
+function safeErrorCode(err) {
+  return typeof err?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(err.code)
+    ? err.code
+    : undefined;
+}
 
 export function createApp({
   logger,
@@ -18,6 +29,28 @@ export function createApp({
   const app = express();
 
   app.disable('x-powered-by');
+  app.use(createRequestIdMiddleware());
+
+  if (logger) {
+    app.use((req, res, next) => {
+      const startedAt = process.hrtime.bigint();
+      res.on('finish', () => {
+        const entry = {
+          request_id: req.id,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          duration_ms: Number(process.hrtime.bigint() - startedAt) / 1e6,
+        };
+        if (res.locals.errorCode) {
+          entry.error_code = res.locals.errorCode;
+        }
+        logger.info?.(entry, 'request completed');
+      });
+      next();
+    });
+  }
+
   app.use(express.json({ limit: '1mb' }));
 
   app.use(
@@ -26,16 +59,37 @@ export function createApp({
       limit: 100,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      message: errorBody(429, 'RATE_LIMITED', 'Too many requests, please try again later.'),
+      handler(req, res) {
+        res.locals.errorCode = 'RATE_LIMITED';
+        res
+          .status(429)
+          .json(
+            errorBody(
+              429,
+              'RATE_LIMITED',
+              'Too many requests, please try again later.'
+            )
+          );
+      },
     })
   );
 
-  app.get('/health', (req, res) => {
-    res.status(200).json({
-      status: 'ok',
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
-    });
+  app.get('/health', async (req, res) => {
+    try {
+      await db.$queryRaw`SELECT 1`;
+      res.status(200).json({
+        status: 'ok',
+        uptime: process.uptime(),
+        timestamp: now().toISOString(),
+      });
+    } catch {
+      res.locals.errorCode = 'DEPENDENCY_UNAVAILABLE';
+      res.status(503).json({
+        ...errorBody(503, 'DEPENDENCY_UNAVAILABLE', 'Database unavailable'),
+        status: 'unavailable',
+        timestamp: now().toISOString(),
+      });
+    }
   });
 
   const authService = createAuthService({ db, config, now });
@@ -46,6 +100,7 @@ export function createApp({
   app.use(createCommerceRouter({ service: commerceService, requireAuth }));
 
   app.use((req, res) => {
+    res.locals.errorCode = 'NOT_FOUND';
     res.status(404).json(errorBody(404, 'NOT_FOUND', 'Not found'));
   });
 
@@ -55,28 +110,43 @@ export function createApp({
     }
 
     const status = err.status || err.statusCode || 500;
-    if (status >= 500) {
-      logger?.error({ err }, 'Request failed');
-    }
-
     const code =
       err instanceof HttpError
         ? err.code
         : status >= 500
           ? 'INTERNAL_ERROR'
-          : err.type === 'entity.parse.failed'
+          : err.type === 'entity.parse.failed' || err.type === 'entity.too.large'
             ? 'VALIDATION_FAILED'
             : typeof err.code === 'string'
               ? err.code
               : 'REQUEST_FAILED';
+    const message =
+      status >= 500
+        ? 'Internal server error'
+        : err.type === 'entity.too.large'
+          ? 'Request body too large'
+          : err.type === 'entity.parse.failed'
+            ? 'Invalid JSON body'
+            : err.message || 'Request failed';
 
-    res.status(status).json(
-      errorBody(
-        status,
-        code,
-        status >= 500 ? 'Internal server error' : err.message || 'Request failed'
-      )
-    );
+    res.locals.errorCode = code;
+
+    if (status >= 500) {
+      const errorCode = safeErrorCode(err);
+      logger?.error?.(
+        {
+          request_id: req.id,
+          method: req.method,
+          path: req.path,
+          status,
+          error_name: safeErrorName(err),
+          ...(errorCode ? { error_code: errorCode } : {}),
+        },
+        'Request failed'
+      );
+    }
+
+    res.status(status).json(errorBody(status, code, message));
   });
 
   return app;

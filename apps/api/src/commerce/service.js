@@ -7,6 +7,7 @@ import { toDishDto, toRestaurantDto } from './dto.js';
 import { createCatalogueRepository } from './repository.js';
 import { createCartService } from './cart-service.js';
 import { createCheckoutService } from './checkout-service.js';
+import { createOrderService } from './order-service.js';
 import { decodeCursor, encodeCursor } from './validation.js';
 
 const SEARCH_DEFAULT_LIMIT = 10;
@@ -73,6 +74,7 @@ export function createCommerceService({
 }) {
   const cart = createCartService({ db, now });
   const checkout = createCheckoutService({ db, now });
+  const orders = createOrderService({ db, now });
   async function search(rawProfile, rawFilters = {}) {
     const profile = normalizeProfile(rawProfile);
     assertProfileLocation(profile);
@@ -226,5 +228,8 @@ export function createCommerceService({
     mutateCart: cart.mutateCart,
     previewOrder: checkout.previewOrder,
     placeOrder: checkout.placeOrder,
+    listOrders: orders.listOrders,
+    getOrder: orders.getOrder,
+    cancelOrder: orders.cancelOrder,
   };
 }

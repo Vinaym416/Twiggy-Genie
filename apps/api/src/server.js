@@ -1,14 +1,14 @@
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
-import pino from 'pino';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
+import { createLogger } from './logger.js';
 
 export { loadConfig } from './config/env.js';
 
 export function startServer({ env = process.env } = {}) {
   const config = loadConfig(env);
-  const logger = pino({ level: config.LOG_LEVEL });
+  const logger = createLogger(config);
   const app = createApp({ logger, config });
 
   const server = app.listen(config.PORT, config.HOST, () => {
@@ -19,7 +19,13 @@ export function startServer({ env = process.env } = {}) {
     logger.info({ signal }, 'Shutting down');
     server.close((err) => {
       if (err) {
-        logger.error({ err }, 'Error during shutdown');
+        logger.error(
+          {
+            error_name:
+              typeof err?.name === 'string' ? err.name.slice(0, 64) : 'Error',
+          },
+          'Error during shutdown'
+        );
         process.exit(1);
       }
       process.exit(0);

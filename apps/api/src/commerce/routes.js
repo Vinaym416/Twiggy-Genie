@@ -6,6 +6,7 @@ import {
   validatePlaceOrder,
   validatePreviewOrder,
 } from './checkout-validation.js';
+import { validateCancelOrderBody } from './order-validation.js';
 
 function profileFromRequest(req) {
   const profile = req.auth?.user?.profile;
@@ -54,6 +55,22 @@ export function createCommerceRouter({ service, requireAuth }) {
   router.post('/api/commerce/orders/place', requireAuth, async (req, res) => {
     const data = validatePlaceOrder(req.body);
     const result = await service.placeOrder(req.auth.user.id, data);
+    res.status(200).json(result);
+  });
+
+  router.get('/api/commerce/orders', requireAuth, async (req, res) => {
+    const result = await service.listOrders(req.auth.user.id);
+    res.status(200).json(result);
+  });
+
+  router.get('/api/commerce/orders/:id', requireAuth, async (req, res) => {
+    const result = await service.getOrder(req.auth.user.id, req.params.id);
+    res.status(200).json(result);
+  });
+
+  router.post('/api/commerce/orders/:id/cancel', requireAuth, async (req, res) => {
+    validateCancelOrderBody(req.body);
+    const result = await service.cancelOrder(req.auth.user.id, req.params.id);
     res.status(200).json(result);
   });
 

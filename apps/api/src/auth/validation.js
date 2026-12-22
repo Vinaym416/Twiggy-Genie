@@ -31,7 +31,7 @@ const allergensSchema = z
   .max(50)
   .transform((items) => [...new Set(items)])
   .default([]);
-const budgetSchema = z.number().int().positive();
+const budgetSchema = z.number().int().positive().max(1_000_000);
 const addressSchema = z
   .string()
   .trim()
@@ -39,10 +39,16 @@ const addressSchema = z
   .max(500);
 const latSchema = z.number().finite().min(-90).max(90);
 const lngSchema = z.number().finite().min(-180).max(180);
+const emailSchema = z
+  .string()
+  .trim()
+  .max(254)
+  .email()
+  .transform((value) => value.toLowerCase());
 
 export const signupSchema = z
   .object({
-    email: z.string().trim().email().transform((value) => value.toLowerCase()),
+    email: emailSchema,
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters')
@@ -63,8 +69,8 @@ export const signupSchema = z
 
 export const loginSchema = z
   .object({
-    email: z.string().trim().email().transform((value) => value.toLowerCase()),
-    password: z.string().min(1),
+    email: emailSchema,
+    password: z.string().min(1).max(200),
   })
   .strict();
 

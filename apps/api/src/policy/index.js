@@ -7,3 +7,4 @@ export * from './eligibility.js';
 export * from './ranking.js';
 export * from './cart.js';
 export * from './checkout.js';
+export * from './order.js';

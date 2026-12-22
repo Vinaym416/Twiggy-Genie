@@ -1,4 +1,5 @@
 import { loadCatalogue } from '../../../scripts/inspect-data.js';
+import { assertTestDatabase } from './db-setup.js';
 
 function restaurantCreateData(row) {
   return {
@@ -33,6 +34,10 @@ function dishCreateData(row) {
 // Seed only the isolated test database catalogue. Requires restaurants and
 // dishes to be empty or partially seeded; never touches users/orders.
 export async function ensureCatalogueSeeded(db) {
+  // Never seed fixtures into the dev/user database; tests must use twiggy_test
+  // or an explicitly designated demo database.
+  assertTestDatabase();
+
   const [restaurantCount, dishCount] = await Promise.all([
     db.restaurant.count(),
     db.dish.count(),

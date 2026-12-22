@@ -7,6 +7,9 @@ Twiggy Genie API workspace (Node.js ESM, Express 5, Prisma 6, PostgreSQL).
 - `apps/api/` — Express API (`twiggy-api` workspace)
 - `apps/api/src/app.js` — Express app, middleware and `/health`
 - `apps/api/src/server.js` — env validation, logging, start/stop
+- `apps/api/src/logger.js` — structured Pino logger with redaction
+- `apps/api/src/middleware/request-id.js` — bounded `X-Request-Id` propagation
+- `apps/api/support/db-setup.js` — isolated test DB URL guard and migrations
 - `.env.example` — placeholder environment variables (never put real secrets here)
 
 ## Requirements
@@ -31,7 +34,8 @@ CI/cloud environment variables override local files. Never commit real `.env` fi
 | --- | --- |
 | `npm run dev:api` | Start API with `node --watch` |
 | `npm start` | Start API with `node` |
-| `npm test` | Run API tests with `node --test` |
+| `npm test` | Run all API tests (policy + integration) with `node --test` |
+| `npm run test:integration` | Run API integration tests against `twiggy_test` |
 | `npm run prisma:generate` | Generate Prisma Client |
 | `npm run db:generate` | Alias for Prisma Client generation |
 | `npm run db:migrate` | Run `prisma migrate dev` in `apps/api` |
@@ -41,6 +45,14 @@ CI/cloud environment variables override local files. Never commit real `.env` fi
 | `npm run inspect:data` | Validate and print dataset distributions (no description text) |
 
 All root scripts delegate to the `twiggy-api` workspace and run inside `apps/api`.
+
+## Tests
+
+- Tests run against an isolated `twiggy_test` database. By default the test URL is derived from `DATABASE_URL` by replacing the database name with `twiggy_test`; `prisma migrate deploy` runs before app imports.
+- Test writes are guarded: `support/db-setup.js` rejects any non-test database. Explicitly targeting a designated demo requires `TEST_DATABASE_URL`, `TWIGGY_ALLOW_DESIGNATED_DEMO_DB=1`, and a database name matching `twiggy_demo` (override the allowed name only with `TWIGGY_DESIGNATED_DEMO_DATABASE`). The development/user database can never be selected as a test target.
+- `support/catalogue.js` seeds fixtures only into the isolated test database. Suite cleanup removes only test users/orders in `twiggy_test`; it never deletes catalogue or touches `twiggy_dev`.
+- Test files share `twiggy_test`, so files are serialized with `--test-concurrency=1`. Run `npm test` and `npm run test:integration` **one at a time**, never in parallel.
+- `npm test` runs pure policy tests plus all integration tests; `npm run test:integration` runs the HTTP/PostgreSQL integration suite.
 
 ## Dataset and seeding
 
