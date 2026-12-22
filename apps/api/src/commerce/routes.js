@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { HttpError } from '../auth/errors.js';
 import { validateMenuQuery, validateSearchBody } from './validation.js';
+import { validateCartMutation } from './cart-validation.js';
+import {
+  validatePlaceOrder,
+  validatePreviewOrder,
+} from './checkout-validation.js';
 
 function profileFromRequest(req) {
   const profile = req.auth?.user?.profile;
@@ -26,6 +31,29 @@ export function createCommerceRouter({ service, requireAuth }) {
       req.params.id,
       filters
     );
+    res.status(200).json(result);
+  });
+
+  router.get('/api/commerce/cart', requireAuth, async (req, res) => {
+    const result = await service.getCart(req.auth.user.id);
+    res.status(200).json(result);
+  });
+
+  router.post('/api/commerce/cart/items', requireAuth, async (req, res) => {
+    const data = validateCartMutation(req.body);
+    const result = await service.mutateCart(req.auth.user.id, data);
+    res.status(200).json(result);
+  });
+
+  router.post('/api/commerce/orders/preview', requireAuth, async (req, res) => {
+    validatePreviewOrder(req.body);
+    const result = await service.previewOrder(req.auth.user.id);
+    res.status(200).json(result);
+  });
+
+  router.post('/api/commerce/orders/place', requireAuth, async (req, res) => {
+    const data = validatePlaceOrder(req.body);
+    const result = await service.placeOrder(req.auth.user.id, data);
     res.status(200).json(result);
   });
 

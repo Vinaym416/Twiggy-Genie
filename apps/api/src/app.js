@@ -42,7 +42,7 @@ export function createApp({
   const requireAuth = createRequireAuth({ db, now });
   app.use(createAuthRouter({ service: authService, requireAuth }));
 
-  const commerceService = createCommerceService({ db });
+  const commerceService = createCommerceService({ db, now });
   app.use(createCommerceRouter({ service: commerceService, requireAuth }));
 
   app.use((req, res) => {

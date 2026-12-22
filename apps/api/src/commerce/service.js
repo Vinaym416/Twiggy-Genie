@@ -5,6 +5,8 @@ import { excludedAllergens, normalizeProfile } from '../policy/profile.js';
 import { rankCandidates } from '../policy/ranking.js';
 import { toDishDto, toRestaurantDto } from './dto.js';
 import { createCatalogueRepository } from './repository.js';
+import { createCartService } from './cart-service.js';
+import { createCheckoutService } from './checkout-service.js';
 import { decodeCursor, encodeCursor } from './validation.js';
 
 const SEARCH_DEFAULT_LIMIT = 10;
@@ -66,8 +68,11 @@ function withEta(profile, dish, restaurant) {
 
 export function createCommerceService({
   db,
+  now = () => new Date(),
   repository = createCatalogueRepository({ db }),
 }) {
+  const cart = createCartService({ db, now });
+  const checkout = createCheckoutService({ db, now });
   async function search(rawProfile, rawFilters = {}) {
     const profile = normalizeProfile(rawProfile);
     assertProfileLocation(profile);
@@ -214,5 +219,12 @@ export function createCommerceService({
     return base;
   }
 
-  return { search, getMenu };
+  return {
+    search,
+    getMenu,
+    getCart: cart.getCart,
+    mutateCart: cart.mutateCart,
+    previewOrder: checkout.previewOrder,
+    placeOrder: checkout.placeOrder,
+  };
 }
