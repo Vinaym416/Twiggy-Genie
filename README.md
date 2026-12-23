@@ -16,7 +16,7 @@ Twiggy Genie API workspace (Node.js ESM, Express 5, Prisma 6, PostgreSQL).
 
 ## Requirements
 
-- Node.js 24 (LTS line; `engines.node >=24`)
+- Node.js 24 (LTS line; `engines.node 24.x`)
 - npm 11+
 - PostgreSQL (local development used PostgreSQL 18)
 
@@ -168,7 +168,8 @@ The repo prepares the backend for a free Node host, but no cloud resource is cre
    - Start command: `npm start`.
    - Health check path: `/health`.
    - Do **not** pin `PORT`; the host injects it. Bind `HOST=0.0.0.0` and set `TRUST_PROXY=1` for one TLS-terminating proxy hop.
-   - Suggested env vars: `DATABASE_URL=<cloud URL>`, `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `WEB_ORIGIN=https://<your-service-host>`, `TOKEN_TTL_HOURS=24`, `MODEL_MODE=rules`, `MODEL_*` only if configured, and optionally `MCP_INTERNAL_URL` (when unset it derives from `PORT`).
+   - Suggested env vars: `DATABASE_URL=<cloud URL>`, `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=10000` (or leave `PORT` unset and let Render supply it), `TRUST_PROXY=1`, `WEB_ORIGIN=https://<your-service-host>`, `TOKEN_TTL_HOURS=24`, `MODEL_MODE=rules`, `MODEL_*` only if configured, and optionally `MCP_INTERNAL_URL` (when unset it derives from `PORT`; do not copy a local `http://127.0.0.1:3000/mcp` value).
+   - Do not copy local `.env.example` values like `HOST=127.0.0.1` or `PORT=3000` into Render. After deploy, startup logs must show `"host":"0.0.0.0"` and the Render port (default `10000`). If logs show `no open ports detected on 0.0.0.0`, fix `HOST`/`PORT` in the Render Environment tab and redeploy.
    - Never expose Prisma Studio publicly; never commit real secrets.
 4. **Verify from outside the host**:
    ```powershell
