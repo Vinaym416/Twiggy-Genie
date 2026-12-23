@@ -8,6 +8,7 @@ import { createRequireAuth } from './auth/middleware.js';
 import { createAuthRouter } from './auth/routes.js';
 import { createCommerceService } from './commerce/service.js';
 import { createCommerceRouter } from './commerce/routes.js';
+import { createMcpRouter } from './mcp/transport.js';
 import { createRequestIdMiddleware } from './middleware/request-id.js';
 
 function safeErrorName(err) {
@@ -98,6 +99,14 @@ export function createApp({
 
   const commerceService = createCommerceService({ db, now });
   app.use(createCommerceRouter({ service: commerceService, requireAuth }));
+  app.use(
+    createMcpRouter({
+      service: commerceService,
+      requireAuth,
+      config,
+      logger,
+    })
+  );
 
   app.use((req, res) => {
     res.locals.errorCode = 'NOT_FOUND';

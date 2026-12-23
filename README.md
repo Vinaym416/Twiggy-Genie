@@ -9,6 +9,8 @@ Twiggy Genie API workspace (Node.js ESM, Express 5, Prisma 6, PostgreSQL).
 - `apps/api/src/server.js` — env validation, logging, start/stop
 - `apps/api/src/logger.js` — structured Pino logger with redaction
 - `apps/api/src/middleware/request-id.js` — bounded `X-Request-Id` propagation
+- `apps/api/src/mcp/` — stateless Streamable HTTP MCP endpoint (`schemas.js`, `tools.js`, `transport.js`, `client.js`)
+- `apps/api/tests/mcp.test.js` — real HTTP official SDK client tests for `/mcp`
 - `apps/api/support/db-setup.js` — isolated test DB URL guard and migrations
 - `.env.example` — placeholder environment variables (never put real secrets here)
 
@@ -52,7 +54,7 @@ All root scripts delegate to the `twiggy-api` workspace and run inside `apps/api
 - Test writes are guarded: `support/db-setup.js` rejects any non-test database. Explicitly targeting a designated demo requires `TEST_DATABASE_URL`, `TWIGGY_ALLOW_DESIGNATED_DEMO_DB=1`, and a database name matching `twiggy_demo` (override the allowed name only with `TWIGGY_DESIGNATED_DEMO_DATABASE`). The development/user database can never be selected as a test target.
 - `support/catalogue.js` seeds fixtures only into the isolated test database. Suite cleanup removes only test users/orders in `twiggy_test`; it never deletes catalogue or touches `twiggy_dev`.
 - Test files share `twiggy_test`, so files are serialized with `--test-concurrency=1`. Run `npm test` and `npm run test:integration` **one at a time**, never in parallel.
-- `npm test` runs pure policy tests plus all integration tests; `npm run test:integration` runs the HTTP/PostgreSQL integration suite.
+- `npm test` runs pure policy tests plus all integration tests; `npm run test:integration` runs the HTTP/PostgreSQL integration suite (including real HTTP MCP tests).
 
 ## Dataset and seeding
 
@@ -70,6 +72,44 @@ Invoke-RestMethod http://localhost:3000/health
 ```
 
 Expected: `{ "status": "ok", "uptime": ..., "timestamp": "..." }`
+
+## MCP endpoint
+
+The API exposes the contract's exact eight MCP tools over stateless Streamable HTTP at **`POST /mcp`** using the official v1 MCP SDK:
+
+`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+
+- Authenticate every request with `Authorization: Bearer <token>`; tokens in the URL are not accepted. The owner is derived from the existing bearer session on each request (no session ID, no global user).
+- Stateless transport: a fresh server and transport are created per request, JSON responses are enabled, and no `Mcp-Session-Id` is issued.
+- `GET`/`DELETE /mcp` return `405` JSON-RPC error `-32000` (`Method not allowed.`); browser requests that send an `Origin` header must match `WEB_ORIGIN`, while non-browser clients may omit it.
+- Tool results return typed `structuredContent` plus compatible JSON text; business failures return `isError: true` with `{ ok: false, error: { code, message, retryable } }`.
+- Inputs use stored catalogue prices in integer INR and times in minutes. Wrappers call the existing Day 2 commerce services; cart math, safety, budget and confirmation rules are not duplicated.
+- External clients **must** present the exact `preview_order` snapshot (items, quantities, total, warnings) and obtain explicit user confirmation before calling `place_order`. Orders above INR 2000 return `stage: "RECONFIRM_REQUIRED"` with a rotated `SECOND`-stage confirmation and create no order until the client presents it and gets a second explicit confirmation.
+
+Get a fresh synthetic token (PowerShell):
+
+```powershell
+$body = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json
+$token = (Invoke-RestMethod 'http://127.0.0.1:3000/api/eval/token' -Method Post -ContentType 'application/json' -Body $body).token
+```
+
+Connect with the official SDK client helper (`connectMcpClient` in `apps/api/src/mcp/client.js`):
+
+```js
+import { connectMcpClient } from './apps/api/src/mcp/client.js';
+
+const { client, close } = await connectMcpClient({
+  url: 'http://127.0.0.1:3000/mcp',
+  token: process.env.TWIGGY_TOKEN,
+});
+
+const { tools } = await client.listTools();
+const result = await client.callTool({ name: 'search_restaurants', arguments: {} });
+console.log(tools.map((tool) => tool.name), result.structuredContent);
+await close();
+```
+
+For MCP Inspector, choose Streamable HTTP, set the server URL to `http://127.0.0.1:3000/mcp`, and supply `Authorization: Bearer <token>` as a request header (keep Inspector's own proxy authentication separate). Use only synthetic users and never put tokens in screenshots.
 
 ## Environment variables
 

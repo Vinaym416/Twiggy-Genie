@@ -6,7 +6,7 @@
         "dev": "node --watch src/server.js",
         "start": "node src/server.js",
         "test": "node --test --test-concurrency=1",
-        "test:integration": "node --test --test-concurrency=1 tests/auth.test.js tests/commerce-search.test.js tests/cart.test.js tests/checkout.test.js tests/order.test.js tests/design-review.test.js",
+        "test:integration": "node --test --test-concurrency=1 tests/auth.test.js tests/commerce-search.test.js tests/cart.test.js tests/checkout.test.js tests/order.test.js tests/mcp.test.js tests/design-review.test.js",
         "prisma:generate": "prisma generate",
         "db:migrate": "prisma migrate dev",
         "db:deploy": "prisma migrate deploy",
@@ -17,6 +17,7 @@
         "seed": "node prisma/seed.js"
     },
     "dependencies": {
+        "@modelcontextprotocol/sdk": "^1.32.3",
         "@prisma/client": "6.19.3",
         "dotenv": "^18.0.10",
         "express": "^5.3.0",
