@@ -36,8 +36,10 @@ CI/cloud environment variables override local files. Never commit real `.env` fi
 | --- | --- |
 | `npm run dev:api` | Start API with `node --watch` |
 | `npm start` | Start API with `node` |
+| `npm run start:test` | Start API against the guarded `twiggy_test` database (for external MCP/Inspector checks) |
 | `npm test` | Run all API tests (policy + integration) with `node --test` |
 | `npm run test:integration` | Run API integration tests against `twiggy_test` |
+| `npm run test:mcp` | Run standalone real-HTTP MCP acceptance script against a separately running API |
 | `npm run prisma:generate` | Generate Prisma Client |
 | `npm run db:generate` | Alias for Prisma Client generation |
 | `npm run db:migrate` | Run `prisma migrate dev` in `apps/api` |
@@ -109,7 +111,41 @@ console.log(tools.map((tool) => tool.name), result.structuredContent);
 await close();
 ```
 
-For MCP Inspector, choose Streamable HTTP, set the server URL to `http://127.0.0.1:3000/mcp`, and supply `Authorization: Bearer <token>` as a request header (keep Inspector's own proxy authentication separate). Use only synthetic users and never put tokens in screenshots.
+### Standalone real-HTTP MCP check (`test:mcp`)
+
+The acceptance script connects like an external client; it does not import the Express app. Start the API separately against the guarded test database, then run the script from a second terminal:
+
+```powershell
+# Terminal 1 (leave running). Defaults to twiggy_test and port 3000.
+npm run start:test
+
+# Terminal 2
+npm run test:mcp
+```
+
+If port 3000 is already occupied by another API process, start the test API on another port and point the script at it:
+
+```powershell
+# Terminal 1
+$env:PORT = '3100'
+npm run start:test
+
+# Terminal 2
+$env:TEST_URL = 'http://127.0.0.1:3100'
+npm run test:mcp
+```
+
+`start:test` runs migrations and catalogue seeding on `twiggy_test` (or an explicitly designated demo database) and refuses `twiggy_dev`. The script fetches fresh synthetic eval tokens from the running API, verifies those sessions exist in the same script database, uses the official SDK client over real HTTP, and cleans up only the synthetic users/orders it created. It covers protocol/auth errors, schemas, unsafe dishes, invalid arguments, caps, replace, stale/superseded/cross-user/expired confirmations, >INR 2000 stage rotation, concurrent placement, terminal order tracking, and injection-record exclusion. The API rate limit is 100 requests per 15 minutes; if a rerun hits HTTP 429, restart the test API process.
+
+### MCP Inspector
+
+For the web UI, run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, set the server URL to `http://127.0.0.1:3000/mcp` (or your test port), and supply `Authorization: Bearer <token>` as a request header (keep Inspector's own proxy authentication separate). Use only synthetic users and never put tokens in screenshots.
+
+The packaged Inspector CLI can validate the same endpoint non-interactively (using a fresh token; `--stored-auth-only` avoids interactive OAuth prompts on 401):
+
+```powershell
+npx --yes @modelcontextprotocol/inspector --cli --server-url 'http://127.0.0.1:3000/mcp' --transport http --header "Authorization: Bearer $token" --method tools/list --format json
+```
 
 ## Environment variables
 
