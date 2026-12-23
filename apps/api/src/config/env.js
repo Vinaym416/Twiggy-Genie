@@ -11,12 +11,16 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   HOST: z.string().trim().min(1).default('127.0.0.1'),
+  // Number of trusted reverse-proxy hops in front of Express. Set to 1 when
+  // the host terminates TLS and forwards to the app (e.g. Render/Caddy).
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
   DATABASE_URL: z.string().trim().min(1),
   WEB_ORIGIN: z.string().trim().url().default('http://localhost:5173'),
-  MCP_INTERNAL_URL: z.string().trim().url().default('http://127.0.0.1:3000/mcp'),
+  // Optional; when omitted it is derived from PORT below.
+  MCP_INTERNAL_URL: optionalUrl,
   TOKEN_TTL_HOURS: z.coerce.number().int().positive().default(24),
   MODEL_MODE: z.enum(['rules', 'llm']).default('rules'),
   MODEL_BASE_URL: optionalUrl,
@@ -36,5 +40,9 @@ export function loadConfig(env = process.env) {
     throw new Error(`Invalid environment configuration:\n${details.join('\n')}`);
   }
 
-  return result.data;
+  const config = { ...result.data };
+  if (!config.MCP_INTERNAL_URL) {
+    config.MCP_INTERNAL_URL = `http://127.0.0.1:${config.PORT}/mcp`;
+  }
+  return config;
 }

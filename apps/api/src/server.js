@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
+import { prisma } from './db/client.js';
 import { createLogger } from './logger.js';
 
 export { loadConfig } from './config/env.js';
@@ -17,7 +18,20 @@ export function startServer({ env = process.env } = {}) {
 
   const shutdown = (signal) => {
     logger.info({ signal }, 'Shutting down');
-    server.close((err) => {
+    server.close(async (err) => {
+      try {
+        await prisma.$disconnect();
+      } catch (disconnectErr) {
+        logger.error(
+          {
+            error_name:
+              typeof disconnectErr?.name === 'string'
+                ? disconnectErr.name.slice(0, 64)
+                : 'Error',
+          },
+          'Error disconnecting from database'
+        );
+      }
       if (err) {
         logger.error(
           {

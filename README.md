@@ -16,9 +16,9 @@ Twiggy Genie API workspace (Node.js ESM, Express 5, Prisma 6, PostgreSQL).
 
 ## Requirements
 
-- Node.js 24 (LTS line)
+- Node.js 24 (LTS line; `engines.node >=24`)
 - npm 11+
-- PostgreSQL (for upcoming Prisma work)
+- PostgreSQL (local development used PostgreSQL 18)
 
 ## Setup
 
@@ -60,8 +60,9 @@ All root scripts delegate to the `twiggy-api` workspace and run inside `apps/api
 
 ## Dataset and seeding
 
-- Dataset folder (absolute): `D:\Twiggy Genie\data\twiggy_genie_v1` (git-ignored `data/`).
+- Default dataset folder: `data/twiggy_genie_v1` relative to the repo root (git-ignored `data/`), so the same default works on Windows, Linux and CI. Locally this is `D:\Twiggy Genie\data\twiggy_genie_v1`.
 - Override only with an absolute `DATA_DIR` env var if the dataset moves.
+- The dataset is not committed. CI downloads the organizer archive into the git-ignored `data/` folder; a cloud host does not need the dataset at runtime or build time (seed once from your local machine, below).
 - Run `npm run inspect:data` before seeding to validate counts/distributions.
 - `npm run db:seed` validates every row, then upserts 120 restaurants and 3000 dishes with stable IDs in one transaction. It never deletes unrelated user/order data; repeating it does not duplicate rows.
 - Restaurant `description` fields are treated as untrusted data: validated as strings, never logged, and dropped at import (not stored). `intents.json` is evaluation-only and is not imported.
@@ -147,6 +148,39 @@ The packaged Inspector CLI can validate the same endpoint non-interactively (usi
 npx --yes @modelcontextprotocol/inspector --cli --server-url 'http://127.0.0.1:3000/mcp' --transport http --header "Authorization: Bearer $token" --method tools/list --format json
 ```
 
+## Backend hosting checklist (manual — Day 3 Block D)
+
+The repo prepares the backend for a free Node host, but no cloud resource is created, pushed or deployed by the code or tests. Do these steps yourself:
+
+1. **Create a free cloud database** (e.g. Neon Free) as a separate project. Keep `twiggy_dev` local; never put the cloud URL in `apps/api/.env`. Use synthetic/demo data only.
+2. **Apply migrations and seed the cloud database once from this machine** (the dataset is git-ignored locally, so the host build does not need it). Use the cloud direct connection string with SSL parameters preserved; do not echo it:
+   ```powershell
+   $secret = Read-Host 'Cloud direct database URL' -AsSecureString
+   $env:DATABASE_URL = [System.Net.NetworkCredential]::new('', $secret).Password
+   ([uri]$env:DATABASE_URL).Host
+   npm run db:deploy
+   npm run db:seed
+   Remove-Item Env:DATABASE_URL
+   ```
+   Confirm 120 restaurants and 3000 dishes, and do not reset or re-seed on every startup.
+3. **Create a free web service** from the pushed repo (e.g. Render Free Web Service, Node runtime, repo root):
+   - Build command: `npm ci && npm run db:generate` (backend-only; there is no frontend build yet).
+   - Start command: `npm start`.
+   - Health check path: `/health`.
+   - Do **not** pin `PORT`; the host injects it. Bind `HOST=0.0.0.0` and set `TRUST_PROXY=1` for one TLS-terminating proxy hop.
+   - Suggested env vars: `DATABASE_URL=<cloud URL>`, `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `WEB_ORIGIN=https://<your-service-host>`, `TOKEN_TTL_HOURS=24`, `MODEL_MODE=rules`, `MODEL_*` only if configured, and optionally `MCP_INTERNAL_URL` (when unset it derives from `PORT`).
+   - Never expose Prisma Studio publicly; never commit real secrets.
+4. **Verify from outside the host**:
+   ```powershell
+   $b = 'https://<your-service-host>'
+   Invoke-RestMethod "$b/health"
+   $payload = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json
+   $token = (Invoke-RestMethod "$b/api/eval/token" -Method Post -ContentType 'application/json' -Body $payload).token
+   npx --yes @modelcontextprotocol/inspector --cli --server-url "$b/mcp" --transport http --header "Authorization: Bearer $token" --method tools/list --format json
+   ```
+   Optionally run `npm run test:mcp` with `TEST_URL=$b` **and** the cloud DB URL set as `TEST_DATABASE_URL`. The acceptance script's safety guard only accepts a database named `twiggy_test`, or `twiggy_demo` with `TWIGGY_ALLOW_DESIGNATED_DEMO_DB=1` (create that database/branch in your own project; only run against your own demo DB). The script applies committed migrations, verifies/cleans only its synthetic users/orders, and the API rate limit is 100 requests/15 minutes per process.
+5. **Known free-host caveat:** Render Free sleeps after idle; first cold request can take around a minute. Measure it before sharing the URL, and re-check quotas through 31 Jan 2027. If no eligible free persistent host exists, record the blocker and keep the local API.
+
 ## Environment variables
 
-See `.env.example` for the full list with placeholder values. Config is validated with Zod on startup; invalid values stop the server with a readable error.
+See `.env.example` for the full list with placeholder values. Config is validated with Zod on startup; invalid values stop the server with a readable error. Cloud environment variables override `apps/api/.env`. `HOST` defaults to `127.0.0.1` for safe local runs, so set `HOST=0.0.0.0` on a PaaS host. `TRUST_PROXY` defaults to `0`; set it to the number of reverse proxies in front of the app (usually `1`) so rate limiting sees real client IPs. `MCP_INTERNAL_URL` is optional and defaults to `http://127.0.0.1:<PORT>/mcp`. On `SIGINT`/`SIGTERM` the server stops accepting connections and disconnects Prisma before exiting.

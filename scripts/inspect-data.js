@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
-// Absolute dataset location (override with an absolute DATA_DIR if needed).
+// Repo-relative default so seeding works on any OS/host checkout; override
+// with DATA_DIR when the git-ignored dataset lives elsewhere.
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DATA_DIR =
-  process.env.DATA_DIR || 'D:\\Twiggy Genie\\data\\twiggy_genie_v1';
+  process.env.DATA_DIR || path.join(REPO_ROOT, 'data', 'twiggy_genie_v1');
 
 const CITY_VALUES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 const VEG_TYPES = ['veg', 'egg', 'nonveg'];

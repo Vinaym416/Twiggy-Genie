@@ -6,6 +6,9 @@
     "workspaces": [
         "apps/*"
     ],
+    "engines": {
+        "node": ">=24"
+    },
     "scripts": {
         "dev:api": "npm --workspace twiggy-api run dev",
         "start": "npm --workspace twiggy-api run start",
