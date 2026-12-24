@@ -8,6 +8,8 @@ import { createRequireAuth } from './auth/middleware.js';
 import { createAuthRouter } from './auth/routes.js';
 import { createCommerceService } from './commerce/service.js';
 import { createCommerceRouter } from './commerce/routes.js';
+import { createAgentService } from './agent/agent-service.js';
+import { createChatRouter, createOrderEventsRouter } from './chat/routes.js';
 import { createMcpRouter } from './mcp/transport.js';
 import { createRequestIdMiddleware } from './middleware/request-id.js';
 
@@ -26,6 +28,7 @@ export function createApp({
   db = prisma,
   config = loadConfig(),
   now = () => new Date(),
+  orderSse = {},
 } = {}) {
   const app = express();
 
@@ -102,6 +105,28 @@ export function createApp({
 
   const commerceService = createCommerceService({ db, now });
   app.use(createCommerceRouter({ service: commerceService, requireAuth }));
+
+  const agentService = createAgentService({
+    db,
+    config,
+    now,
+    orderHistory: (userId) => commerceService.listOrders(userId),
+    orderDetails: (userId, orderId) => commerceService.getOrder(userId, orderId),
+  });
+  app.use(createChatRouter({ service: agentService, requireAuth }));
+  app.use(
+    createOrderEventsRouter({
+      service: commerceService,
+      requireAuth,
+      now,
+      ...(Number.isFinite(orderSse?.heartbeatMs)
+        ? { heartbeatMs: orderSse.heartbeatMs }
+        : {}),
+      ...(Number.isFinite(orderSse?.pollMs)
+        ? { pollMs: orderSse.pollMs }
+        : {}),
+    })
+  );
   app.use(
     createMcpRouter({
       service: commerceService,

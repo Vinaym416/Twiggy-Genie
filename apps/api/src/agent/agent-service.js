@@ -1,5 +1,8 @@
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../auth/errors.js';
 import { hashToken } from '../auth/tokens.js';
+import { isConfirmationExpired } from '../policy/checkout.js';
+import { buildOrderTimeline } from '../policy/order.js';
 import {
   MODEL_FALLBACK_REASONS,
   createModelAdapter,
@@ -10,15 +13,20 @@ import {
   mergeConstraints,
   normalizeConstraints,
 } from './constraints.js';
-import { MUTATING_TOOLS, openMcpToolSession } from './mcp-tool-bridge.js';
+import {
+  MUTATING_TOOLS,
+  openMcpToolSession,
+} from './mcp-tool-bridge.js';
 import {
   classifyIntent,
   formatCartResponse,
   formatOrderResponse,
   formatPreviewResponse,
+  formatReconfirmResponse,
   formatSearchResponse,
   isExplicitApproval,
   planRulesTurn,
+  planUsualTurn,
 } from './rules-planner.js';
 import {
   enforceToolPolicy,
@@ -56,6 +64,7 @@ const TOOL_LABELS = Object.freeze({
   add_to_cart: 'Updating cart',
   view_cart: 'Checking cart',
   preview_order: 'Preparing order preview',
+  place_order: 'Placing order',
   track_order: 'Tracking order',
   cancel_order: 'Cancelling order',
 });
@@ -100,6 +109,20 @@ function normalizeState(input) {
         approvalsRemaining:
           Number.isInteger(source.pendingConfirmation.approvalsRemaining)
             ? source.pendingConfirmation.approvalsRemaining
+            : null,
+        overBudget: source.pendingConfirmation.overBudget === true,
+        total:
+          Number.isInteger(source.pendingConfirmation.total) &&
+          source.pendingConfirmation.total >= 0
+            ? source.pendingConfirmation.total
+            : null,
+        currency:
+          typeof source.pendingConfirmation.currency === 'string'
+            ? source.pendingConfirmation.currency
+            : 'INR',
+        restaurantId:
+          typeof source.pendingConfirmation.restaurantId === 'string'
+            ? source.pendingConfirmation.restaurantId
             : null,
       }
     : null;
@@ -190,6 +213,16 @@ function summarizeToolPayload(name, payload) {
       return {
         ok: true,
         version: payload.version ?? null,
+        total: payload.total ?? null,
+        approval_stage: payload.approval_stage ?? null,
+        expires_at: payload.expires_at ?? null,
+      };
+    case 'place_order':
+      return {
+        ok: true,
+        stage: payload.stage ?? null,
+        order_id: payload.order_id ?? null,
+        status: payload.status ?? null,
         total: payload.total ?? null,
         approval_stage: payload.approval_stage ?? null,
         expires_at: payload.expires_at ?? null,
@@ -302,18 +335,150 @@ function isQuestionText(text) {
   return /\?\s*$/.test(text);
 }
 
+function safeTokenEquals(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  const a = Buffer.from(left, 'utf8');
+  const b = Buffer.from(right, 'utf8');
+  if (a.length === 0 || a.length !== b.length) return false;
+  try {
+    return timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+function pendingConfirmationFromPreview(payload) {
+  const id = typeof payload?.confirmation_id === 'string'
+    ? payload.confirmation_id
+    : '';
+  if (id.length === 0) return null;
+  return {
+    id,
+    snapshotHash: String(payload.snapshot_hash ?? ''),
+    expiresAt: String(payload.expires_at ?? ''),
+    stage: String(payload.approval_stage ?? 'INITIAL'),
+    cartVersion: Number.isInteger(payload.version) ? payload.version : null,
+    approvalsRemaining: Number.isInteger(payload.approvals_remaining)
+      ? payload.approvals_remaining
+      : null,
+    overBudget: payload.over_budget === true,
+    total: Number.isInteger(payload.total) ? payload.total : null,
+    currency: typeof payload.currency === 'string' ? payload.currency : 'INR',
+    restaurantId:
+      typeof payload.restaurant?.id === 'string' ? payload.restaurant.id : null,
+  };
+}
+
+function previewDtoFromPlaceResult(payload) {
+  if (!isPlainObject(payload)) return payload;
+  const copy = structuredClone(payload);
+  delete copy.stage;
+  delete copy.order_id;
+  delete copy.restaurant_id;
+  delete copy.status;
+  delete copy.cart_version;
+  delete copy.cart_cleared;
+  return copy;
+}
+
+function pendingIsExpired(pending, at) {
+  try {
+    return isConfirmationExpired(pending.expiresAt, at);
+  } catch {
+    return true;
+  }
+}
+
+function placementFailureMessage(code) {
+  switch (code) {
+    case 'CONFIRMATION_EXPIRED':
+      return 'That preview has expired, so no order was placed. Request a fresh preview before confirming.';
+    case 'INVALID_CONFIRMATION':
+      return 'That confirmation is no longer valid, so no order was placed. Request a fresh preview before confirming.';
+    case 'CART_CHANGED':
+      return 'Your cart, profile or prices changed after the preview, so no order was placed. Request a fresh preview.';
+    case 'BUDGET_APPROVAL_REQUIRED':
+      return 'This total is above your default budget and the displayed overage was not acknowledged, so no order was placed. Request a fresh preview and confirm the displayed total explicitly.';
+    case 'BUDGET_EXCEEDED':
+      return 'The total exceeds your explicit budget cap, so no order was placed. Adjust the cart or cap and preview again.';
+    case 'EMPTY_CART':
+      return 'Your cart is empty, so no order was placed. Add an item and request a fresh preview.';
+    case 'NOT_FOUND':
+      return 'The preview could not be matched to your current cart, so no order was placed. Request a fresh preview.';
+    default:
+      return `I couldn't place the order${
+        code ? ` (${code})` : ''
+      }. No order was placed. Please review your cart and request a fresh preview.`;
+  }
+}
+
+function timelineSuffix(timeline) {
+  if (!Array.isArray(timeline) || timeline.length === 0) return '';
+  const stages = timeline
+    .map((entry) => {
+      const status = typeof entry?.status === 'string' ? entry.status : 'UNKNOWN';
+      return `${status}${entry?.completed === true ? '' : ' (upcoming)'}`;
+    })
+    .join(' → ');
+  return ` Timeline: ${stages}.`;
+}
+
+function placedOrderMessage(payload, timeline = null) {
+  const total = Number.isInteger(payload.total)
+    ? `₹${payload.total}`
+    : 'the confirmed total';
+  return `Order placed! Order ID: ${payload.order_id}. Status: ${
+    payload.status ?? 'PLACED'
+  }, total: ${total}. Your cart has been cleared.${timelineSuffix(timeline)}`;
+}
+
+function errorCodeFromPayload(payload) {
+  const code = payload?.error?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)
+    ? code
+    : 'DEPENDENCY_UNAVAILABLE';
+}
+
+function orderEventPayload(payload) {
+  const event = {
+    order_id: payload.order_id,
+    status: payload.status ?? 'PLACED',
+    total: payload.total,
+  };
+  if (typeof payload.currency === 'string') event.currency = payload.currency;
+  if (Number.isInteger(payload.eta_minutes)) {
+    event.eta_minutes = payload.eta_minutes;
+  }
+  if (Array.isArray(payload.timeline)) {
+    event.timeline = payload.timeline;
+  }
+  return event;
+}
+
+const UNCERTAIN_PLACEMENT_CODES = new Set([
+  'DEPENDENCY_UNAVAILABLE',
+  'MCP_PROTOCOL_ERROR',
+]);
+
 export function createAgentService({
   db,
   config,
   modelAdapter,
-  mcpUrl = config?.MCP_INTERNAL_URL,
+  mcpUrl,
   fetch: fetchImpl,
   now = () => new Date(),
   limits = {},
+  orderHistory = null,
+  orderDetails = null,
 } = {}) {
   if (!db) throw new TypeError('db is required');
   if (!config) throw new TypeError('config is required');
-  if (!mcpUrl) throw new TypeError('mcpUrl or config.MCP_INTERNAL_URL is required');
+  if (!mcpUrl && !config.MCP_INTERNAL_URL) {
+    throw new TypeError('mcpUrl or config.MCP_INTERNAL_URL is required');
+  }
+  // Resolve per turn so a server started on an ephemeral port (or tests that
+  // update config.MCP_INTERNAL_URL after binding) uses the current endpoint.
+  const resolveMcpUrl = () => mcpUrl ?? config.MCP_INTERNAL_URL;
 
   const effectiveLimits = { ...AGENT_LIMITS, ...limits };
   const quotaTracker = modelAdapter
@@ -405,11 +570,214 @@ export function createAgentService({
     };
   }
 
+  async function getConversation(userId, rawConversationId) {
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new HttpError(401, 'UNAUTHENTICATED', 'Authentication required');
+    }
+    if (
+      typeof rawConversationId !== 'string' ||
+      !UUID_PATTERN.test(rawConversationId)
+    ) {
+      throw new HttpError(400, 'VALIDATION_FAILED', 'Invalid conversation id');
+    }
+    const conversation = await db.conversation.findFirst({
+      where: { id: rawConversationId, userId },
+      include: {
+        messages: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, role: true, content: true, createdAt: true },
+        },
+      },
+    });
+    if (!conversation) {
+      throw new HttpError(404, 'NOT_FOUND', 'Conversation not found');
+    }
+    const state = normalizeState(conversation.state);
+    return {
+      ok: true,
+      conversation: {
+        id: conversation.id,
+        state: state.state,
+        intent: state.intent,
+        constraints: state.constraints,
+        last_order_id: state.lastOrderId,
+        last_cart_version: state.lastCartVersion,
+        last_mode: state.lastMode,
+        question_pending: state.questionPending,
+        pending_confirmation: state.pendingConfirmation
+          ? {
+              approval_stage: state.pendingConfirmation.stage,
+              expires_at: state.pendingConfirmation.expiresAt,
+              approvals_remaining:
+                state.pendingConfirmation.approvalsRemaining,
+              over_budget: state.pendingConfirmation.overBudget,
+              total: state.pendingConfirmation.total,
+              currency: state.pendingConfirmation.currency,
+            }
+          : null,
+        created_at: conversation.createdAt.toISOString(),
+        updated_at: conversation.updatedAt.toISOString(),
+      },
+      messages: conversation.messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        created_at: message.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  // Owner-scoped preference memory for "my usual". Only non-cancelled past
+  // orders are considered, and only the most frequent recent dish/restaurant
+  // pair is returned; live eligibility is revalidated through MCP later.
+  async function buildUsual(userId) {
+    if (typeof orderHistory !== 'function') return null;
+    let listed;
+    try {
+      listed = await orderHistory(userId);
+    } catch {
+      return null;
+    }
+    const summaries = Array.isArray(listed?.orders) ? listed.orders : [];
+    const recent = summaries
+      .filter(
+        (order) =>
+          order &&
+          typeof order.order_id === 'string' &&
+          order.status !== 'CANCELLED' &&
+          !order.cancelled_at
+      )
+      .slice(0, 10);
+    const stats = new Map();
+    let recency = 0;
+
+    for (const summary of recent) {
+      let detail = null;
+      if (Array.isArray(summary.items)) {
+        detail = summary;
+      } else if (typeof orderDetails === 'function') {
+        try {
+          detail = await orderDetails(userId, summary.order_id);
+        } catch {
+          detail = null;
+        }
+      }
+      if (!detail) {
+        recency += 1;
+        continue;
+      }
+      const detailStatus =
+        typeof detail.status === 'string' ? detail.status : summary.status;
+      if (
+        detailStatus === 'CANCELLED' ||
+        detail.cancelled_at ||
+        summary.cancelled_at
+      ) {
+        recency += 1;
+        continue;
+      }
+      const rawRestaurantId =
+        detail.restaurant?.id ?? detail.restaurant_id ?? summary.restaurant_id;
+      const restaurantId =
+        typeof rawRestaurantId === 'string' &&
+        /^R\d{3}$/i.test(rawRestaurantId)
+          ? rawRestaurantId.toUpperCase()
+          : null;
+      if (!restaurantId) {
+        recency += 1;
+        continue;
+      }
+      const restaurantName =
+        typeof detail.restaurant?.name === 'string'
+          ? detail.restaurant.name
+          : typeof summary.restaurant_name === 'string'
+            ? summary.restaurant_name
+            : null;
+      const priorOrderId =
+        typeof detail.order_id === 'string'
+          ? detail.order_id
+          : summary.order_id;
+      const priorPlacedAt =
+        typeof detail.placed_at === 'string'
+          ? detail.placed_at
+          : typeof summary.placed_at === 'string'
+            ? summary.placed_at
+            : null;
+      const items = Array.isArray(detail.items) ? detail.items : [];
+      const seenInOrder = new Set();
+      for (const item of items) {
+        const rawDishId = typeof item?.id === 'string' ? item.id : null;
+        if (!rawDishId || !/^D\d{4}$/i.test(rawDishId)) continue;
+        const dishId = rawDishId.toUpperCase();
+        if (seenInOrder.has(dishId)) continue;
+        seenInOrder.add(dishId);
+        const quantity =
+          Number.isInteger(item.quantity) && item.quantity > 0
+            ? item.quantity
+            : 1;
+        const dishName =
+          typeof item.name === 'string' && item.name.trim().length > 0
+            ? item.name
+            : dishId;
+        const existing = stats.get(dishId);
+        if (!existing) {
+          stats.set(dishId, {
+            dishId,
+            dishName,
+            restaurantId,
+            restaurantName,
+            orderCount: 1,
+            totalQuantity: quantity,
+            mostRecentIndex: recency,
+            priorOrderId,
+            priorPlacedAt,
+          });
+        } else {
+          existing.orderCount += 1;
+          existing.totalQuantity += quantity;
+          if (recency < existing.mostRecentIndex) {
+            existing.mostRecentIndex = recency;
+            existing.dishName = dishName;
+            existing.restaurantId = restaurantId;
+            existing.restaurantName = restaurantName;
+            existing.priorOrderId = priorOrderId;
+            existing.priorPlacedAt = priorPlacedAt;
+          }
+        }
+      }
+      recency += 1;
+    }
+
+    const candidates = [...stats.values()];
+    if (candidates.length === 0) return null;
+    candidates.sort(
+      (a, b) =>
+        b.orderCount - a.orderCount ||
+        b.totalQuantity - a.totalQuantity ||
+        a.mostRecentIndex - b.mostRecentIndex ||
+        a.dishId.localeCompare(b.dishId)
+    );
+    const best = candidates[0];
+    return {
+      dishId: best.dishId,
+      dishName: best.dishName,
+      restaurantId: best.restaurantId,
+      restaurantName: best.restaurantName,
+      priorOrderId: best.priorOrderId,
+      priorPlacedAt: best.priorPlacedAt,
+      orderCount: best.orderCount,
+      totalQuantity: best.totalQuantity,
+    };
+  }
+
   async function runTurn({
     userId,
     token,
     text: rawText,
     conversationId,
+    approvalId: rawApprovalId,
+    onEvent,
+    signal,
   } = {}) {
     if (typeof userId !== 'string' || userId.length === 0) {
       throw new HttpError(401, 'UNAUTHENTICATED', 'Authentication required');
@@ -434,6 +802,17 @@ export function createAgentService({
         !UUID_PATTERN.test(conversationId))
     ) {
       throw new HttpError(400, 'VALIDATION_FAILED', 'Invalid conversation id');
+    }
+    let approvalId = null;
+    if (rawApprovalId != null) {
+      if (
+        typeof rawApprovalId !== 'string' ||
+        rawApprovalId.trim().length === 0 ||
+        rawApprovalId.trim().length > 512
+      ) {
+        throw new HttpError(400, 'VALIDATION_FAILED', 'Invalid approval id');
+      }
+      approvalId = rawApprovalId.trim();
     }
 
     const session = await db.session.findUnique({
@@ -470,6 +849,9 @@ export function createAgentService({
     });
     const conversationIdValue = claim.conversation.id;
     const state = claim.state;
+    const turnId = randomUUID();
+    const turnStartedAt = now();
+    const turnStartedAtMs = turnStartedAt.getTime();
 
     await db.message.create({
       data: {
@@ -496,10 +878,20 @@ export function createAgentService({
       totalTokens: 0,
       fallbackReasons: [],
     };
+    const extraction = extractConstraints(text);
+    const intent = classifyIntent(text);
+    const approval = isExplicitApproval(text);
+    const deterministicPrecheck =
+      approval ||
+      intent === 'usual' ||
+      extraction.unknownAllergens.length > 0 ||
+      extraction.contradictions.includes('SPICE_RANGE_EMPTY');
+
     let modelCalls = 0;
     let toolCalls = 0;
     let fallbackReason = null;
-    let actualMode = config.MODEL_MODE === 'llm' ? 'llm' : 'rules';
+    let actualMode =
+      config.MODEL_MODE === 'llm' && !deterministicPrecheck ? 'llm' : 'rules';
     let providerRequests = 0;
     let finalAssistantText = null;
     let outcome = null;
@@ -512,15 +904,34 @@ export function createAgentService({
 
     const makeEvent = (type, payload = {}) => ({
       type,
+      turn_id: turnId,
       timestamp: now().toISOString(),
       ...payload,
     });
+    const emitEvent = (type, payload = {}) => {
+      const event = makeEvent(type, payload);
+      events.push(event);
+      if (typeof onEvent === 'function') {
+        try {
+          const result = onEvent(event);
+          if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+          }
+        } catch {
+          // Streaming transport errors must not corrupt persisted turn state.
+        }
+      }
+      return event;
+    };
     const pushWarning = (code, message) => {
-      events.push(makeEvent('warning', { code, message }));
+      emitEvent('warning', { code, message });
     };
 
-    const extraction = extractConstraints(text);
-    const intent = classifyIntent(text);
+    emitEvent('start', {
+      conversation_id: conversationIdValue,
+      mode: actualMode,
+    });
+
     const mergedConstraints = mergeConstraints(
       state.constraints,
       extraction.constraints
@@ -528,7 +939,6 @@ export function createAgentService({
     state.intent = intent;
     state.constraints = mergedConstraints;
 
-    const approval = isExplicitApproval(text);
     if (state.pendingConfirmation && !approval) {
       state.pendingConfirmation = null;
       pushWarning(
@@ -549,8 +959,12 @@ export function createAgentService({
       if (outcomeValue === 'clarify') {
         nextStateValue = 'WAIT_CLARIFICATION';
         state.questionPending = boundedText.slice(0, 500);
-      } else if (outcomeValue === 'preview_ready') {
+      } else if (
+        outcomeValue === 'preview_ready' ||
+        outcomeValue === 'reconfirm_required'
+      ) {
         nextStateValue =
+          outcomeValue === 'reconfirm_required' ||
           state.pendingConfirmation?.stage === 'SECOND'
             ? 'WAIT_SECOND_CONFIRMATION'
             : 'WAIT_CONFIRMATION';
@@ -624,34 +1038,26 @@ export function createAgentService({
         },
       });
 
-      const finalEvents = [
-        makeEvent('start', {
-          conversation_id: conversationIdValue,
-          mode: actualMode,
-        }),
-        ...events,
-      ];
       if (outcomeValue === 'clarify') {
-        finalEvents.push(
-          makeEvent('clarify', { question: boundedText })
-        );
+        emitEvent('clarify', { question: boundedText });
       } else {
-        finalEvents.push(
-          makeEvent('message_delta', { text: boundedText })
-        );
+        emitEvent('message_delta', { text: boundedText, composed: true });
       }
-      finalEvents.push(
-        makeEvent('done', {
-          outcome: outcomeValue,
-          mode: actualMode,
-          tool_calls: toolCalls,
-          model_calls: modelCalls,
-          latency_ms: totalMs,
-          ...(fallbackReason ? { fallback_reason: fallbackReason } : {}),
-        })
-      );
+      emitEvent('done', {
+        outcome: outcomeValue,
+        mode: actualMode,
+        tool_calls: toolCalls,
+        model_calls: modelCalls,
+        provider_requests: providerRequests,
+        prompt_tokens: usage.promptTokens,
+        completion_tokens: usage.completionTokens,
+        total_tokens: usage.totalTokens,
+        latency_ms: totalMs,
+        ...(fallbackReason ? { fallback_reason: fallbackReason } : {}),
+      });
 
       return {
+        turn_id: turnId,
         conversation_id: conversationIdValue,
         state: nextStateValue,
         outcome: outcomeValue,
@@ -662,7 +1068,7 @@ export function createAgentService({
           lastProvider && lastModelName
             ? `${lastProvider}/${lastModelName}`
             : null,
-        events: finalEvents,
+        events,
         usage: usageSummary,
         timings,
         ...(previewResult ? { preview: previewResult } : {}),
@@ -697,15 +1103,337 @@ export function createAgentService({
             outcomeValue: 'informational',
           });
         }
+
+        const pending = state.pendingConfirmation;
+        if (approvalId != null && !safeTokenEquals(approvalId, pending.id)) {
+          state.pendingConfirmation = null;
+          pushWarning(
+            'APPROVAL_MISMATCH',
+            'The supplied approval id does not match the current preview; no order was placed.'
+          );
+          return await finalizeAndReturn({
+            assistantText:
+              "That approval doesn't match the latest preview, so no order was placed. Please request a fresh preview and confirm the displayed details.",
+            outcomeValue: 'safe_fallback',
+          });
+        }
+        if (
+          typeof pending.id !== 'string' ||
+          pending.id.length === 0 ||
+          (pending.stage !== 'INITIAL' && pending.stage !== 'SECOND')
+        ) {
+          state.pendingConfirmation = null;
+          pushWarning(
+            'INVALID_CONFIRMATION',
+            'The stored preview was invalid; request a fresh preview.'
+          );
+          return await finalizeAndReturn({
+            assistantText: placementFailureMessage('INVALID_CONFIRMATION'),
+            outcomeValue: 'safe_fallback',
+          });
+        }
+        if (pendingIsExpired(pending, now())) {
+          state.pendingConfirmation = null;
+          pushWarning(
+            'CONFIRMATION_EXPIRED',
+            'The preview expired before it was confirmed; no order was placed.'
+          );
+          return await finalizeAndReturn({
+            assistantText: placementFailureMessage('CONFIRMATION_EXPIRED'),
+            outcomeValue: 'safe_fallback',
+          });
+        }
+
+        try {
+          toolSession = await openMcpToolSession({
+            url: resolveMcpUrl(),
+            token,
+            ...(fetchImpl ? { fetch: fetchImpl } : {}),
+          });
+        } catch {
+          state.pendingConfirmation = null;
+          pushWarning(
+            'DEPENDENCY_UNAVAILABLE',
+            'The ordering tools could not be reached; no order was placed.'
+          );
+          return await finalizeAndReturn({
+            assistantText:
+              "I couldn't reach the ordering tools to place the order, so no order was placed. Please request a fresh preview before trying again.",
+            outcomeValue: 'safe_fallback',
+          });
+        }
+
+        toolCalls += 1;
+        emitEvent('tool_start', {
+          tool: 'place_order',
+          action: TOOL_LABELS.place_order,
+        });
+        const placementArgs = {
+          confirmation_id: pending.id,
+          ...(pending.overBudget === true
+            ? { accept_budget_overage: true }
+            : {}),
+        };
+        const remainingMs = Math.max(100, deadlineAt - Date.now());
+        const placementStartedAt = performance.now();
+        let placement;
+        try {
+          placement = await toolSession.placeOrder(placementArgs, {
+            timeoutMs: Math.min(10000, remainingMs),
+          });
+        } catch {
+          // An exception after dispatch is uncertain: the order may have been
+          // committed, so recovery below checks history instead of retrying.
+          placement = {
+            ok: false,
+            protocolError: false,
+            payload: {
+              ok: false,
+              error: {
+                code: 'DEPENDENCY_UNAVAILABLE',
+                message: 'MCP tool call failed; placement status is uncertain.',
+                retryable: false,
+              },
+            },
+            durationMs: Math.max(
+              0,
+              Math.round(performance.now() - placementStartedAt)
+            ),
+          };
+        }
+        const placementSummary = summarizeToolPayload(
+          'place_order',
+          placement.payload
+        );
+        emitEvent('tool_end', {
+          tool: 'place_order',
+          ok: placement.ok,
+          duration_ms: placement.durationMs,
+          summary: placementSummary,
+        });
+
+        const payload = placement.payload;
+        if (
+          placement.ok &&
+          payload?.stage === 'PLACED' &&
+          typeof payload.order_id === 'string' &&
+          UUID_PATTERN.test(payload.order_id)
+        ) {
+          state.pendingConfirmation = null;
+          state.lastOrderId = payload.order_id.toLowerCase();
+          if (Number.isInteger(payload.cart_version)) {
+            state.lastCartVersion = payload.cart_version;
+          }
+          let timeline = null;
+          let placedAt = turnStartedAt;
+          let etaMinutes = Number.isInteger(payload.eta_minutes)
+            ? payload.eta_minutes
+            : null;
+          if (typeof orderDetails === 'function') {
+            try {
+              const detail = await orderDetails(userId, payload.order_id);
+              if (Array.isArray(detail?.timeline)) timeline = detail.timeline;
+              if (typeof detail?.placed_at === 'string') {
+                const parsedPlacedAt = new Date(detail.placed_at);
+                if (Number.isFinite(parsedPlacedAt.getTime())) {
+                  placedAt = parsedPlacedAt;
+                }
+              }
+              if (Number.isInteger(detail?.eta_minutes)) {
+                etaMinutes = detail.eta_minutes;
+              }
+            } catch {
+              // Fall back to a locally derived timeline below.
+            }
+          }
+          if (!Array.isArray(timeline)) {
+            try {
+              timeline = buildOrderTimeline(placedAt, null, now());
+            } catch {
+              timeline = [];
+            }
+          }
+          orderResult = {
+            ok: true,
+            order_id: payload.order_id,
+            status: payload.status ?? 'PLACED',
+            total: payload.total,
+            currency: payload.currency ?? 'INR',
+            eta_minutes: etaMinutes,
+            restaurant_id: payload.restaurant_id ?? null,
+            placed_at: placedAt.toISOString(),
+            timeline,
+            cart_version: Number.isInteger(payload.cart_version)
+              ? payload.cart_version
+              : null,
+            cart_cleared: payload.cart_cleared === true,
+          };
+          emitEvent(
+            'order',
+            orderEventPayload({
+              ...payload,
+              eta_minutes: etaMinutes,
+              timeline,
+            })
+          );
+          return await finalizeAndReturn({
+            assistantText: placedOrderMessage(payload, timeline),
+            outcomeValue: 'order_placed',
+          });
+        }
+
+        if (
+          placement.ok &&
+          payload?.stage === 'RECONFIRM_REQUIRED' &&
+          payload.order_id == null
+        ) {
+          const rotated = pendingConfirmationFromPreview(payload);
+          if (!rotated || rotated.stage !== 'SECOND') {
+            state.pendingConfirmation = null;
+            pushWarning(
+              'MCP_PROTOCOL_ERROR',
+              'The placement stage response was invalid; no order was placed.'
+            );
+            return await finalizeAndReturn({
+              assistantText:
+                'I could not verify the second confirmation stage, so no order was placed. Request a fresh preview.',
+              outcomeValue: 'safe_fallback',
+            });
+          }
+          state.pendingConfirmation = rotated;
+          if (Number.isInteger(payload.version)) {
+            state.lastCartVersion = payload.version;
+          }
+          previewResult = previewDtoFromPlaceResult(payload);
+          emitEvent('preview', {
+            preview: previewResult,
+            expires_at: previewResult.expires_at,
+          });
+          return await finalizeAndReturn({
+            assistantText: formatReconfirmResponse(previewResult),
+            outcomeValue: 'reconfirm_required',
+          });
+        }
+
+        const code = errorCodeFromPayload(payload);
+        const uncertain =
+          !placement.ok &&
+          (UNCERTAIN_PLACEMENT_CODES.has(code) ||
+            (placement.protocolError === true &&
+              code !== 'INVALID_ARGUMENTS' &&
+              code !== 'TOOL_NOT_ALLOWED'));
+        if (uncertain) {
+          let recovered = null;
+          if (typeof orderHistory === 'function') {
+            try {
+              const listed = await orderHistory(userId);
+              const orders = Array.isArray(listed?.orders)
+                ? listed.orders
+                : [];
+              recovered =
+                orders.find((order) => {
+                  if (!order || typeof order.order_id !== 'string') return false;
+                  const placedMs = Date.parse(order.placed_at ?? '');
+                  if (
+                    !Number.isFinite(placedMs) ||
+                    placedMs < turnStartedAtMs - 1000
+                  ) {
+                    return false;
+                  }
+                  if (pending.total != null && order.total !== pending.total) {
+                    return false;
+                  }
+                  if (
+                    pending.restaurantId &&
+                    order.restaurant_id &&
+                    order.restaurant_id !== pending.restaurantId
+                  ) {
+                    return false;
+                  }
+                  return true;
+                }) ?? null;
+            } catch {
+              recovered = null;
+            }
+          }
+          if (recovered) {
+            state.pendingConfirmation = null;
+            state.lastOrderId = recovered.order_id.toLowerCase();
+            let recoveredTimeline = Array.isArray(recovered.timeline)
+              ? recovered.timeline
+              : null;
+            if (!recoveredTimeline) {
+              try {
+                recoveredTimeline = buildOrderTimeline(
+                  recovered.placed_at ?? turnStartedAt,
+                  recovered.cancelled_at ?? null,
+                  now()
+                );
+              } catch {
+                recoveredTimeline = [];
+              }
+            }
+            orderResult = {
+              ok: true,
+              order_id: recovered.order_id,
+              status: recovered.status ?? 'PLACED',
+              total: recovered.total,
+              currency: recovered.currency ?? 'INR',
+              eta_minutes: recovered.eta_minutes ?? null,
+              restaurant_id: recovered.restaurant_id ?? null,
+              placed_at: recovered.placed_at ?? turnStartedAt.toISOString(),
+              timeline: recoveredTimeline,
+            };
+            pushWarning(
+              'ORDER_RECOVERED_FROM_HISTORY',
+              'The placement response was uncertain, but order history confirms the order was placed.'
+            );
+            emitEvent(
+              'order',
+              orderEventPayload({
+                ...recovered,
+                timeline: recoveredTimeline,
+              })
+            );
+            return await finalizeAndReturn({
+              assistantText: `Your order was placed. Order ID: ${recovered.order_id}. Status: ${
+                recovered.status ?? 'PLACED'
+              }, total: ₹${recovered.total}. Your cart has been cleared.${timelineSuffix(
+                recoveredTimeline
+              )}`,
+              outcomeValue: 'order_placed',
+            });
+          }
+          state.pendingConfirmation = null;
+          pushWarning(
+            'ORDER_STATUS_UNCERTAIN',
+            'The order placement response could not be confirmed; no automatic retry was attempted.'
+          );
+          return await finalizeAndReturn({
+            assistantText:
+              "I couldn't confirm whether the order was placed, so I did not retry. Please check your order history before trying again.",
+            outcomeValue: 'safe_fallback',
+          });
+        }
+
+        state.pendingConfirmation = null;
+        pushWarning(code, `Order placement was rejected (${code}); no order was placed.`);
+        return await finalizeAndReturn({
+          assistantText: placementFailureMessage(code),
+          outcomeValue: 'safe_fallback',
+        });
+      }
+
+      if (signal?.aborted === true) {
         return await finalizeAndReturn({
           assistantText:
-            'I have a preview waiting, but order placement requires the controller approval stage. No order has been placed.',
-          outcomeValue: 'preview_ready',
+            'The request was cancelled before any action was taken. No order was placed.',
+          outcomeValue: 'safe_fallback',
         });
       }
 
       toolSession = await openMcpToolSession({
-        url: mcpUrl,
+        url: resolveMcpUrl(),
         token,
         ...(fetchImpl ? { fetch: fetchImpl } : {}),
       });
@@ -715,6 +1443,14 @@ export function createAgentService({
         restaurantIds: new Set(state.lastRestaurantIds),
         orderIds: new Set(state.lastOrderId ? [state.lastOrderId] : []),
       };
+      let usual = null;
+      if (intent === 'usual') {
+        usual = await buildUsual(userId);
+        if (usual) {
+          known.dishIds.add(usual.dishId);
+          known.restaurantIds.add(usual.restaurantId);
+        }
+      }
       const callCounts = new Map();
       let mutatingPerformed = false;
 
@@ -772,6 +1508,25 @@ export function createAgentService({
               error: {
                 code: 'DEADLINE_REACHED',
                 message: 'Turn deadline reached before calling the tool.',
+                retryable: false,
+              },
+            },
+            durationMs: 0,
+          };
+        }
+        if (signal?.aborted === true) {
+          pushWarning(
+            'REQUEST_CANCELLED',
+            'The request was cancelled before the tool call.'
+          );
+          return {
+            ok: false,
+            rejected: true,
+            payload: {
+              ok: false,
+              error: {
+                code: 'REQUEST_CANCELLED',
+                message: 'Request cancelled before calling the tool.',
                 retryable: false,
               },
             },
@@ -841,23 +1596,19 @@ export function createAgentService({
         callCounts.set(callKey, previousCount + 1);
 
         toolCalls += 1;
-        events.push(
-          makeEvent('tool_start', {
-            tool: name,
-            action: TOOL_LABELS[name] ?? name,
-          })
-        );
+        emitEvent('tool_start', {
+          tool: name,
+          action: TOOL_LABELS[name] ?? name,
+        });
 
         const result = await toolSession.callTool(name, policy.args);
         const summary = summarizeToolPayload(name, result.payload);
-        events.push(
-          makeEvent('tool_end', {
-            tool: name,
-            ok: result.ok,
-            duration_ms: result.durationMs,
-            summary,
-          })
-        );
+        emitEvent('tool_end', {
+          tool: name,
+          ok: result.ok,
+          duration_ms: result.durationMs,
+          summary,
+        });
 
         const ids = extractOutputIds(result.payload);
         for (const id of ids.dishIds) known.dishIds.add(id.toUpperCase());
@@ -896,53 +1647,28 @@ export function createAgentService({
             }
             cartResult = result.payload;
           }
-          if (name === 'add_to_cart' && result.payload.operation !== 'clear') {
+          if (name === 'add_to_cart') {
+            // Any cart mutation invalidates any previous preview.
             state.pendingConfirmation = null;
           }
           if (name === 'preview_order') {
-            state.pendingConfirmation = {
-              id: String(result.payload.confirmation_id ?? ''),
-              snapshotHash: String(result.payload.snapshot_hash ?? ''),
-              expiresAt: String(result.payload.expires_at ?? ''),
-              stage: String(result.payload.approval_stage ?? 'INITIAL'),
-              cartVersion: Number.isInteger(result.payload.version)
-                ? result.payload.version
-                : null,
-              approvalsRemaining: Number.isInteger(
-                result.payload.approvals_remaining
-              )
-                ? result.payload.approvals_remaining
-                : null,
-            };
-            previewResult = result.payload;
-            events.push(
-              makeEvent('preview', {
-                preview: result.payload,
-                expires_at: result.payload.expires_at,
-              })
+            state.pendingConfirmation = pendingConfirmationFromPreview(
+              result.payload
             );
-          }
-          if (name === 'add_to_cart' && result.payload.operation !== 'clear') {
-            // Cart mutations invalidate any previous preview.
+            previewResult = result.payload;
+            emitEvent('preview', {
+              preview: result.payload,
+              expires_at: result.payload.expires_at,
+            });
           }
           if (name === 'cancel_order' || name === 'track_order') {
             orderResult = result.payload;
-            if (name === 'cancel_order') {
-              events.push(
-                makeEvent('order', {
-                  order_id: result.payload.order_id,
-                  status: result.payload.status,
-                  total: result.payload.total,
-                })
-              );
-            }
+            emitEvent('order', orderEventPayload(result.payload));
           }
           if (name === 'view_cart' || name === 'add_to_cart') {
-            events.push(
-              makeEvent('cart', {
-                cart: result.payload,
-              })
-            );
+            emitEvent('cart', {
+              cart: result.payload,
+            });
           }
           if (MUTATING_TOOLS.includes(name)) mutatingPerformed = true;
         }
@@ -961,6 +1687,31 @@ export function createAgentService({
         userText: text,
       };
 
+      if (intent === 'usual') {
+        // Preference memory is deterministic and never spends provider quota.
+        // Do not replay an old cart quantity unless this message asked for one.
+        if (!extraction.explicitQuantity) {
+          state.constraints.quantity = 1;
+        }
+        actualMode = 'rules';
+        const planned = await planUsualTurn({
+          executeTool,
+          usual,
+          constraints: state.constraints,
+          query: extraction.query,
+          explicitQuantity: extraction.explicitQuantity,
+        });
+        finalAssistantText = planned.assistantText;
+        outcome = planned.outcome;
+        if (planned.preview && planned.outcome === 'preview_ready') {
+          previewResult = planned.preview;
+        }
+        return await finalizeAndReturn({
+          assistantText: finalAssistantText,
+          outcomeValue: outcome,
+        });
+      }
+
       const needsDeterministicRules =
         config.MODEL_MODE !== 'llm' ||
         (intent === 'quantity_adjust' && !state.lastCartVersion) ||
@@ -971,7 +1722,6 @@ export function createAgentService({
       if (needsDeterministicRules) {
         actualMode = 'rules';
         const planned = await planRulesTurn(rulesPlannerDeps);
-        events.push(...planned.events);
         finalAssistantText = planned.assistantText;
         outcome = planned.outcome;
         if (planned.preview && planned.outcome === 'preview_ready') {
@@ -1020,7 +1770,6 @@ export function createAgentService({
         // If the model already observed read-only tool output, keep the new
         // constraints and let deterministic rules finish the turn safely.
         const planned = await planRulesTurn(rulesPlannerDeps);
-        events.push(...planned.events);
         if (planned.preview && planned.outcome === 'preview_ready') {
           previewResult = planned.preview;
         }
@@ -1031,6 +1780,15 @@ export function createAgentService({
       };
 
       for (let step = 0; step < effectiveLimits.maxModelCalls; step += 1) {
+        if (signal?.aborted === true) {
+          const lastObservation = observations[observations.length - 1];
+          return await finalizeAndReturn({
+            assistantText: lastObservation
+              ? formatObservation(lastObservation.tool, lastObservation.payload)
+              : 'The request was cancelled before completion. No order was placed.',
+            outcomeValue: 'safe_fallback',
+          });
+        }
         if (deadlineExpired()) {
           pushWarning(
             'DEADLINE_REACHED',
@@ -1255,6 +2013,7 @@ export function createAgentService({
 
   return {
     runTurn,
+    getConversation,
     limits: effectiveLimits,
     adapter,
   };

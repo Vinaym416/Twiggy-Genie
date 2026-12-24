@@ -121,37 +121,7 @@ export async function openMcpToolSession({
       };
     });
 
-    async function callTool(name, rawArgs, { timeoutMs } = {}) {
-      if (typeof name !== 'string' || !CALLABLE_SET.has(name)) {
-        return {
-          ok: false,
-          protocolError: true,
-          payload: {
-            ok: false,
-            error: {
-              code: 'TOOL_NOT_ALLOWED',
-              message: 'That tool is not available for model dispatch.',
-              retryable: false,
-            },
-          },
-          durationMs: 0,
-        };
-      }
-      if (HIDDEN_SET.has(name)) {
-        return {
-          ok: false,
-          protocolError: true,
-          payload: {
-            ok: false,
-            error: {
-              code: 'TOOL_NOT_ALLOWED',
-              message: 'That action is controlled by the application, not the model.',
-              retryable: false,
-            },
-          },
-          durationMs: 0,
-        };
-      }
+    async function invokeTool(name, rawArgs, { timeoutMs } = {}) {
       if (!isPlainObject(rawArgs)) {
         return {
           ok: false,
@@ -284,11 +254,56 @@ export async function openMcpToolSession({
       };
     }
 
+    async function callTool(name, rawArgs, { timeoutMs } = {}) {
+      if (
+        typeof name !== 'string' ||
+        !CALLABLE_SET.has(name) ||
+        HIDDEN_SET.has(name)
+      ) {
+        return {
+          ok: false,
+          protocolError: true,
+          payload: {
+            ok: false,
+            error: {
+              code: 'TOOL_NOT_ALLOWED',
+              message: 'That action is controlled by the application, not the model.',
+              retryable: false,
+            },
+          },
+          durationMs: 0,
+        };
+      }
+      return invokeTool(name, rawArgs, { timeoutMs });
+    }
+
+    // Controller-only final placement. This method is never exposed in
+    // openAiTools and is intentionally separate from model-callable dispatch.
+    async function placeOrder(rawArgs, { timeoutMs } = {}) {
+      if (!HIDDEN_SET.has('place_order')) {
+        return {
+          ok: false,
+          protocolError: true,
+          payload: {
+            ok: false,
+            error: {
+              code: 'TOOL_NOT_ALLOWED',
+              message: 'Final placement is not available.',
+              retryable: false,
+            },
+          },
+          durationMs: 0,
+        };
+      }
+      return invokeTool('place_order', rawArgs, { timeoutMs });
+    }
+
     return {
       openAiTools,
       toolNames: [...toolsByName.keys()],
       isModelCallable: (name) => CALLABLE_SET.has(name) && !HIDDEN_SET.has(name),
       callTool,
+      placeOrder,
       close,
       connection,
     };

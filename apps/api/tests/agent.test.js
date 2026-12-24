@@ -16,6 +16,7 @@ const { extractConstraints, mergeConstraints, emptyConstraints } = await import(
   '../src/agent/constraints.js'
 );
 const { enforceToolPolicy } = await import('../src/agent/tool-policy.js');
+const { createCommerceService } = await import('../src/commerce/service.js');
 
 const baseConfig = { ...loadConfig(), MODEL_MODE: 'rules' };
 const llmConfig = {
@@ -69,6 +70,67 @@ async function evalUser({ diet = 'veg', city = 'Bengaluru', budget = 500, allerg
     select: { userId: true },
   });
   return { token: data.token, userId: session.userId };
+}
+
+function createServiceWithHistory({
+  config = baseConfig,
+  now,
+  ...rest
+} = {}) {
+  const commerce = createCommerceService({ db: prisma });
+  return createAgentService({
+    db: prisma,
+    config,
+    mcpUrl,
+    orderHistory: (userId) => commerce.listOrders(userId),
+    orderDetails: (userId, orderId) => commerce.getOrder(userId, orderId),
+    ...(now ? { now } : {}),
+    ...rest,
+  });
+}
+
+async function placeOrderDirect(user, dishId, quantity = 1) {
+  const headers = {
+    Authorization: `Bearer ${user.token}`,
+    'Content-Type': 'application/json',
+  };
+  const add = await fetch(`${baseUrl}/api/commerce/cart/items`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ dish_id: dishId, quantity }),
+  });
+  assert.equal(add.status, 200, await add.text());
+  const preview = await fetch(`${baseUrl}/api/commerce/orders/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({}),
+  });
+  const previewBody = await preview.json();
+  assert.equal(preview.status, 200, JSON.stringify(previewBody));
+  const place = await fetch(`${baseUrl}/api/commerce/orders/place`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ confirmation_id: previewBody.confirmation_id }),
+  });
+  const placeBody = await place.json();
+  assert.equal(place.status, 200, JSON.stringify(placeBody));
+  assert.equal(placeBody.stage, 'PLACED');
+  return placeBody;
+}
+
+async function cancelOrderDirect(user, orderId) {
+  const res = await fetch(`${baseUrl}/api/commerce/orders/${orderId}/cancel`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({}),
+  });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(body.status, 'CANCELLED');
+  return body;
 }
 
 function llmResult({
@@ -726,16 +788,25 @@ test('model cannot add invented dish ids and real cart/preview flow holds confir
   assert.equal(cart.items[0].dishId, selectedDishId);
   assert.equal(await prisma.order.count(), 0);
 
-  // Explicit yes in this block must not place an order prematurely.
+  // Explicit yes after a fresh preview is controller-owned placement with no
+  // additional model call.
+  const modelCallsBeforeApproval = adapter.calls.length;
   const yes = await service.runTurn({
     userId: user.userId,
     token: user.token,
     conversationId: result.conversation_id,
     text: 'yes',
+    approvalId: result.preview.confirmation_id,
   });
-  assert.equal(yes.outcome, 'preview_ready');
-  assert.match(yes.message, /no order has been placed/i);
-  assert.equal(await prisma.order.count(), 0);
+  assert.equal(adapter.calls.length, modelCallsBeforeApproval);
+  assert.equal(yes.outcome, 'order_placed');
+  assert.equal(yes.state, 'DONE');
+  assert.equal(yes.usage.model_calls, 0);
+  assert.equal(yes.usage.provider_requests, 0);
+  assert.ok(yes.order?.order_id);
+  assert.ok(yes.events.some((event) => event.type === 'order'));
+  assert.match(yes.message, /cart has been cleared/i);
+  assert.equal(await prisma.order.count(), 1);
 
   // Invented dish id is rejected by policy and never mutates the cart.
   const before = await prisma.cart.findUnique({
@@ -927,4 +998,1059 @@ test('model and tool call budgets terminate safely', async () => {
     )
   );
   assert.equal(await prisma.order.count(), 0);
+});
+
+test('approval id mismatch rejects placement and clears the pending preview', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  assert.ok(preview.preview?.confirmation_id);
+
+  const mismatch = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: 'forged-or-other-preview-id',
+  });
+  assert.equal(mismatch.outcome, 'safe_fallback');
+  assert.equal(mismatch.state, 'SAFE_FALLBACK');
+  assert.equal(mismatch.usage.tool_calls, 0);
+  assert.equal(mismatch.usage.model_calls, 0);
+  assert.ok(
+    mismatch.events.some(
+      (event) =>
+        event.type === 'warning' && event.code === 'APPROVAL_MISMATCH'
+    )
+  );
+  assert.equal(await prisma.order.count(), 0);
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.pendingConfirmation, null);
+
+  const afterMismatch = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+  });
+  assert.equal(afterMismatch.outcome, 'informational');
+  assert.match(afterMismatch.message, /no pending order preview/i);
+  assert.equal(afterMismatch.usage.tool_calls, 0);
+  assert.equal(await prisma.order.count(), 0);
+});
+
+test('expired stored preview is rejected before any MCP placement call', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  await prisma.conversation.update({
+    where: { id: preview.conversation_id },
+    data: {
+      state: {
+        ...stored.state,
+        pendingConfirmation: {
+          ...stored.state.pendingConfirmation,
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+        },
+      },
+    },
+  });
+
+  const expired = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(expired.outcome, 'safe_fallback');
+  assert.equal(expired.usage.tool_calls, 0);
+  assert.match(expired.message, /expired/i);
+  assert.ok(
+    expired.events.some(
+      (event) =>
+        event.type === 'warning' && event.code === 'CONFIRMATION_EXPIRED'
+    )
+  );
+  assert.equal(await prisma.order.count(), 0);
+  const after = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(after.state.pendingConfirmation, null);
+});
+
+test('edit after approval invalidates preview and fresh over-budget preview needs acknowledgment', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  assert.equal(preview.preview.total, 343);
+  assert.equal(preview.preview.over_budget, false);
+
+  const edit = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes, but change it to three',
+  });
+  assert.equal(edit.outcome, 'preview_ready', edit.message);
+  assert.equal(edit.state, 'WAIT_CONFIRMATION');
+  assert.equal(edit.usage.model_calls, 0);
+  assert.equal(await prisma.order.count(), 0);
+  assert.ok(
+    edit.events.some(
+      (event) =>
+        event.type === 'warning' &&
+        event.code === 'PENDING_CONFIRMATION_INVALIDATED'
+    )
+  );
+  assert.equal(edit.preview.total, 1029);
+  assert.equal(edit.preview.over_budget, true);
+  assert.notEqual(
+    edit.preview.confirmation_id,
+    preview.preview.confirmation_id
+  );
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.pendingConfirmation.id, edit.preview.confirmation_id);
+  assert.equal(stored.state.pendingConfirmation.overBudget, true);
+  assert.equal(stored.state.pendingConfirmation.total, 1029);
+
+  const placed = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: edit.preview.confirmation_id,
+  });
+  assert.equal(placed.outcome, 'order_placed', placed.message);
+  assert.equal(placed.order.total, 1029);
+  assert.equal(placed.usage.model_calls, 0);
+  assert.equal(await prisma.order.count(), 1);
+  assert.ok(placed.events.some((event) => event.type === 'order'));
+});
+
+test('high-value carts require two separate human approvals and place once', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order 6 D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  assert.equal(preview.preview.total, 2058);
+  assert.equal(preview.preview.over_budget, true);
+  assert.equal(preview.preview.approval_stage, 'INITIAL');
+  assert.equal(preview.preview.approvals_remaining, 2);
+
+  const first = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(first.outcome, 'reconfirm_required');
+  assert.equal(first.state, 'WAIT_SECOND_CONFIRMATION');
+  assert.equal(first.usage.model_calls, 0);
+  assert.equal(first.usage.tool_calls, 1);
+  assert.equal(first.preview.approval_stage, 'SECOND');
+  assert.equal(first.preview.order_id, undefined);
+  assert.notEqual(
+    first.preview.confirmation_id,
+    preview.preview.confirmation_id
+  );
+  assert.ok(first.events.some((event) => event.type === 'preview'));
+  assert.equal(await prisma.order.count(), 0);
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.state, 'WAIT_SECOND_CONFIRMATION');
+  assert.equal(stored.state.pendingConfirmation.stage, 'SECOND');
+  assert.equal(
+    stored.state.pendingConfirmation.id,
+    first.preview.confirmation_id
+  );
+
+  const second = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'haan',
+    approvalId: first.preview.confirmation_id,
+  });
+  assert.equal(second.outcome, 'order_placed', second.message);
+  assert.equal(second.state, 'DONE');
+  assert.equal(second.usage.model_calls, 0);
+  assert.equal(second.usage.tool_calls, 1);
+  assert.equal(second.order.total, 2058);
+  assert.ok(second.events.some((event) => event.type === 'order'));
+  assert.equal(await prisma.order.count(), 1);
+
+  const replay = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+  });
+  assert.equal(replay.outcome, 'informational');
+  assert.equal(replay.usage.tool_calls, 0);
+  assert.equal(await prisma.order.count(), 1);
+});
+
+test('old initial high-value confirmation id cannot be used for second approval', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order 6 D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  const first = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(first.outcome, 'reconfirm_required');
+
+  const oldId = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(oldId.outcome, 'safe_fallback');
+  assert.equal(oldId.usage.tool_calls, 0);
+  assert.ok(
+    oldId.events.some(
+      (event) =>
+        event.type === 'warning' && event.code === 'APPROVAL_MISMATCH'
+    )
+  );
+  assert.equal(await prisma.order.count(), 0);
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.pendingConfirmation, null);
+});
+
+test('stale cart preview is rejected during placement and places no order', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+
+  const mutate = await fetch(`${baseUrl}/api/commerce/cart/items`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${user.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dish_id: 'D0001', quantity: 1 }),
+  });
+  assert.equal(mutate.status, 200, await mutate.text());
+
+  const stale = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(stale.outcome, 'safe_fallback');
+  assert.equal(stale.usage.tool_calls, 1);
+  assert.match(stale.message, /no order was placed/i);
+  assert.ok(
+    stale.events.some(
+      (event) =>
+        event.type === 'warning' &&
+        ['INVALID_CONFIRMATION', 'CART_CHANGED'].includes(event.code)
+    )
+  );
+  assert.equal(await prisma.order.count(), 0);
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.pendingConfirmation, null);
+});
+
+test('uncertain placement response recovers a committed order from history without retry', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const previewService = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await previewService.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+
+  let placeRequests = 0;
+  const lostResponseFetch = async (url, options) => {
+    const body = typeof options?.body === 'string' ? options.body : '';
+    if (body.includes('place_order')) {
+      placeRequests += 1;
+      const response = await fetch(url, options);
+      await response.text();
+      throw new TypeError('Simulated lost response after commit');
+    }
+    return fetch(url, options);
+  };
+  const commerce = createCommerceService({ db: prisma });
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+    fetch: lostResponseFetch,
+    orderHistory: (userId) => commerce.listOrders(userId),
+  });
+
+  const result = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(placeRequests, 1);
+  assert.equal(result.outcome, 'order_placed', result.message);
+  assert.ok(result.order?.order_id);
+  assert.ok(
+    result.events.some(
+      (event) =>
+        event.type === 'warning' &&
+        event.code === 'ORDER_RECOVERED_FROM_HISTORY'
+    )
+  );
+  assert.ok(result.events.some((event) => event.type === 'order'));
+  const orders = await prisma.order.findMany();
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].id, result.order.order_id);
+  const cart = await prisma.cart.findUnique({
+    where: { userId: user.userId },
+    include: { items: true },
+  });
+  assert.equal(cart.items.length, 0);
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.pendingConfirmation, null);
+  assert.equal(stored.state.state, 'DONE');
+});
+
+test('uncertain placement with no history match reports uncertainty and never auto-retries', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const previewService = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+  });
+  const preview = await previewService.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0001',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+
+  let placeRequests = 0;
+  const failingFetch = async (url, options) => {
+    const body = typeof options?.body === 'string' ? options.body : '';
+    if (body.includes('place_order')) {
+      placeRequests += 1;
+      throw new TypeError('Simulated network outage');
+    }
+    return fetch(url, options);
+  };
+  const service = createAgentService({
+    db: prisma,
+    config: baseConfig,
+    mcpUrl,
+    fetch: failingFetch,
+    orderHistory: async () => ({ ok: true, orders: [] }),
+  });
+
+  const result = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(placeRequests, 1);
+  assert.equal(result.outcome, 'safe_fallback');
+  assert.equal(result.state, 'SAFE_FALLBACK');
+  assert.equal(result.usage.tool_calls, 1);
+  assert.match(result.message, /did not retry/i);
+  assert.ok(
+    result.events.some(
+      (event) =>
+        event.type === 'warning' && event.code === 'ORDER_STATUS_UNCERTAIN'
+    )
+  );
+  assert.equal(await prisma.order.count(), 0);
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.pendingConfirmation, null);
+});
+
+test('my usual picks the most frequent non-cancelled dish, revalidates it live and waits for approval', async () => {
+  const user = await evalUser({
+    diet: 'veg',
+    city: 'Bengaluru',
+    budget: 600,
+    allergens: [],
+  });
+  const firstUsual = await placeOrderDirect(user, 'D0604');
+  const secondUsual = await placeOrderDirect(user, 'D0604');
+  await placeOrderDirect(user, 'D0602');
+  const cancelled = await placeOrderDirect(user, 'D0010');
+  await cancelOrderDirect(user, cancelled.order_id);
+
+  const service = createServiceWithHistory();
+  const result = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'my usual',
+  });
+
+  assert.equal(result.mode, 'rules');
+  assert.equal(result.outcome, 'preview_ready', result.message);
+  assert.equal(result.usage.model_calls, 0);
+  assert.equal(result.usage.provider_requests, 0);
+  assert.match(result.message, /prior order/i);
+  assert.match(result.message, new RegExp(secondUsual.order_id));
+  assert.match(result.message, /Kadai Paneer \(D0604\)/);
+  assert.ok(
+    result.events.some(
+      (event) =>
+        event.type === 'tool_end' &&
+        event.tool === 'search_restaurants' &&
+        event.ok
+    )
+  );
+  assert.ok(
+    result.events.some(
+      (event) =>
+        event.type === 'tool_end' && event.tool === 'preview_order' && event.ok
+    )
+  );
+  assert.equal(result.preview.items.length, 1);
+  assert.equal(result.preview.items[0].id, 'D0604');
+  assert.equal(result.preview.items[0].quantity, 1);
+  assert.equal(result.preview.total, 272);
+  assert.equal(typeof result.preview.confirmation_id, 'string');
+  assert.equal(await prisma.order.count(), 4);
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: result.conversation_id },
+  });
+  assert.equal(stored.state.state, 'WAIT_CONFIRMATION');
+  assert.equal(
+    stored.state.pendingConfirmation.id,
+    result.preview.confirmation_id
+  );
+
+  const placed = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: result.conversation_id,
+    text: 'yes',
+    approvalId: result.preview.confirmation_id,
+  });
+  assert.equal(placed.outcome, 'order_placed', placed.message);
+  assert.equal(placed.usage.model_calls, 0);
+  assert.equal(placed.order.total, 272);
+  assert.equal(
+    placed.order.timeline.map((entry) => entry.status).join(','),
+    'PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED'
+  );
+  assert.equal(await prisma.order.count(), 5);
+});
+
+test('my usual ignores cancelled orders and revalidates current profile allergens before previewing', async () => {
+  const user = await evalUser({ budget: 600, allergens: [] });
+  const cancelled = await placeOrderDirect(user, 'D0602');
+  await cancelOrderDirect(user, cancelled.order_id);
+
+  const service = createServiceWithHistory();
+  const none = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'my usual',
+  });
+  assert.equal(none.outcome, 'clarify', none.message);
+  assert.match(none.message, /don't have any past non-cancelled orders/i);
+  assert.equal(none.usage.tool_calls, 0);
+  assert.equal(await prisma.order.count(), 1);
+
+  const peanutOrder = await placeOrderDirect(user, 'D0010');
+  await prisma.profile.update({
+    where: { userId: user.userId },
+    data: { allergens: ['peanut'] },
+  });
+
+  const blocked = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'my usual',
+  });
+  assert.equal(blocked.mode, 'rules');
+  assert.equal(blocked.outcome, 'clarify', blocked.message);
+  assert.match(blocked.message, new RegExp(peanutOrder.order_id));
+  assert.match(blocked.message, /not currently eligible/i);
+  assert.match(blocked.message, /alternatives/i);
+  assert.ok(
+    blocked.events.some(
+      (event) =>
+        event.type === 'tool_end' &&
+        event.tool === 'search_restaurants' &&
+        event.ok
+    )
+  );
+  assert.equal(
+    blocked.events.some(
+      (event) =>
+        event.type === 'tool_start' && event.tool === 'add_to_cart'
+    ),
+    false
+  );
+  assert.equal(
+    blocked.events.some((event) => event.type === 'preview'),
+    false
+  );
+  const cart = await prisma.cart.findUnique({
+    where: { userId: user.userId },
+    include: { items: true },
+  });
+  if (cart) assert.equal(cart.items.length, 0);
+  assert.equal(await prisma.order.count(), 2);
+
+  const alternativeIds = [...blocked.message.matchAll(/\((D\d{4})\)/g)]
+    .map((match) => match[1])
+    .filter((id) => id !== 'D0010');
+  assert.ok(alternativeIds.length > 0);
+  const accepted = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: blocked.conversation_id,
+    text: `accept ${alternativeIds[0]}`,
+  });
+  assert.equal(accepted.outcome, 'preview_ready', accepted.message);
+  assert.equal(accepted.preview.items[0].id, alternativeIds[0]);
+  assert.equal(
+    accepted.preview.items[0].allergens.includes('peanut'),
+    false
+  );
+  assert.equal(await prisma.order.count(), 2);
+});
+
+test('spicy paneer draft keeps quantity two and atomically swaps to a less spicy eligible dish with fresh preview', async () => {
+  const user = await evalUser({
+    diet: 'veg',
+    budget: 600,
+    allergens: ['peanut'],
+  });
+  const service = createServiceWithHistory();
+
+  const search = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'spicy paneer',
+  });
+  assert.equal(search.mode, 'rules');
+  assert.equal(search.outcome, 'informational', search.message);
+  assert.equal(search.usage.model_calls, 0);
+
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: search.conversation_id,
+    text: 'order D0604',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  assert.equal(preview.preview.items[0].id, 'D0604');
+  assert.equal(preview.preview.items[0].quantity, 1);
+  assert.equal(preview.preview.total, 272);
+
+  const two = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: search.conversation_id,
+    text: 'make it two',
+  });
+  assert.equal(two.outcome, 'cart_updated', two.message);
+  assert.ok(
+    two.events.some(
+      (event) =>
+        event.type === 'warning' &&
+        event.code === 'PENDING_CONFIRMATION_INVALIDATED'
+    )
+  );
+  const cartAfterTwo = await prisma.cart.findUnique({
+    where: { userId: user.userId },
+    include: { items: true },
+  });
+  assert.equal(cartAfterTwo.items.length, 1);
+  assert.equal(cartAfterTwo.items[0].dishId, 'D0604');
+  assert.equal(cartAfterTwo.items[0].quantity, 2);
+
+  const swap = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: search.conversation_id,
+    text: 'swap the paneer for something less spicy',
+  });
+  assert.equal(swap.mode, 'rules');
+  assert.equal(swap.outcome, 'preview_ready', swap.message);
+  assert.equal(swap.usage.model_calls, 0);
+  assert.equal(swap.preview.items.length, 1);
+  const swapped = swap.preview.items[0];
+  assert.notEqual(swapped.id, 'D0604');
+  assert.ok(swapped.spice_level <= 2);
+  assert.equal(swapped.quantity, 2);
+  assert.equal(swapped.allergens.includes('peanut'), false);
+  assert.equal(swap.preview.total, swapped.line_total);
+  assert.equal(swap.preview.total, swapped.price * 2);
+  assert.notEqual(
+    swap.preview.confirmation_id,
+    preview.preview.confirmation_id
+  );
+  assert.ok(
+    swap.events.some(
+      (event) =>
+        event.type === 'tool_end' && event.tool === 'add_to_cart' && event.ok
+    )
+  );
+  assert.ok(swap.events.some((event) => event.type === 'preview'));
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: search.conversation_id },
+  });
+  assert.equal(stored.state.constraints.quantity, 2);
+  assert.equal(stored.state.constraints.maxSpice, 2);
+  assert.equal(stored.state.constraints.minSpice, null);
+  assert.equal(swapped.veg_type, 'veg');
+  assert.equal(await prisma.order.count(), 0);
+
+  const placed = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: search.conversation_id,
+    text: 'yes',
+    approvalId: swap.preview.confirmation_id,
+  });
+  assert.equal(placed.outcome, 'order_placed', placed.message);
+  assert.equal(placed.order.total, swap.preview.total);
+  assert.equal(await prisma.order.count(), 1);
+  const order = await prisma.order.findUnique({
+    where: { id: placed.order.order_id },
+    include: { items: true },
+  });
+  assert.equal(order.items.length, 1);
+  assert.equal(order.items[0].quantity, 2);
+  assert.equal(order.items[0].dishId, swapped.id);
+});
+
+test('nonexistent restaurant asks for confirmation of a real alternative and only adds the accepted dish', async () => {
+  const user = await evalUser({ budget: 500 });
+  const service = createServiceWithHistory();
+
+  const result = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order from Spice House 7',
+  });
+  assert.equal(result.mode, 'rules');
+  assert.equal(result.state, 'WAIT_CLARIFICATION');
+  assert.equal(result.outcome, 'clarify', result.message);
+  assert.match(result.message, /spice house/i);
+  assert.match(result.message, /couldn't find an eligible match/i);
+  assert.match(result.message, /alternatives/i);
+  assert.equal(
+    result.events.some(
+      (event) => event.type === 'tool_start' && event.tool === 'add_to_cart'
+    ),
+    false
+  );
+  assert.equal(
+    result.events.some((event) => event.type === 'preview'),
+    false
+  );
+  assert.equal(await prisma.order.count(), 0);
+
+  const alternativeIds = [...result.message.matchAll(/\((D\d{4})\)/g)].map(
+    (match) => match[1]
+  );
+  assert.ok(alternativeIds.length > 0);
+  const accepted = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: result.conversation_id,
+    text: `accept ${alternativeIds[0]}`,
+  });
+  assert.equal(accepted.outcome, 'preview_ready', accepted.message);
+  assert.equal(accepted.preview.items.length, 1);
+  assert.equal(accepted.preview.items[0].id, alternativeIds[0]);
+  assert.equal(accepted.preview.items[0].quantity, 1);
+  assert.equal(
+    accepted.preview.total,
+    accepted.preview.items[0].line_total
+  );
+  assert.equal(await prisma.order.count(), 0);
+});
+
+test('accepting the first suggested candidate adds only that candidate and prepares a fresh preview', async () => {
+  const user = await evalUser({
+    diet: 'veg',
+    budget: 500,
+    allergens: ['peanut'],
+  });
+  const service = createServiceWithHistory();
+
+  const search = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'spicy veg paneer under 300, no peanuts',
+  });
+  assert.equal(search.outcome, 'informational', search.message);
+  const firstId = search.message.match(/\((D\d{4})\)/)?.[1];
+  assert.ok(firstId);
+
+  const chosen = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: search.conversation_id,
+    text: 'take the first one',
+  });
+  assert.equal(chosen.outcome, 'preview_ready', chosen.message);
+  assert.equal(chosen.preview.items.length, 1);
+  assert.equal(chosen.preview.items[0].id, firstId);
+  assert.ok(chosen.preview.items[0].spice_level >= 3);
+  assert.ok(chosen.preview.total <= 300);
+  assert.equal(await prisma.order.count(), 0);
+
+  const stored = await prisma.conversation.findUnique({
+    where: { id: search.conversation_id },
+  });
+  assert.equal(stored.state.constraints.maxTotal, 300);
+  assert.equal(stored.state.constraints.minSpice, 3);
+  assert.deepEqual(stored.state.constraints.excludedAllergens, ['peanut']);
+});
+
+test('Hinglish quantity follow-up "do kar do" updates the single cart line without placing an order', async () => {
+  const user = await evalUser({ budget: 600 });
+  const service = createServiceWithHistory();
+
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0604',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  assert.equal(preview.preview.items[0].quantity, 1);
+
+  const two = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'do kar do',
+  });
+  assert.equal(two.mode, 'rules');
+  assert.equal(two.outcome, 'cart_updated', two.message);
+  assert.equal(two.usage.model_calls, 0);
+  assert.equal(two.usage.provider_requests, 0);
+  assert.ok(
+    two.events.some(
+      (event) =>
+        event.type === 'warning' &&
+        event.code === 'PENDING_CONFIRMATION_INVALIDATED'
+    )
+  );
+  const cart = await prisma.cart.findUnique({
+    where: { userId: user.userId },
+    include: { items: true },
+  });
+  assert.equal(cart.items.length, 1);
+  assert.equal(cart.items[0].dishId, 'D0604');
+  assert.equal(cart.items[0].quantity, 2);
+  const stored = await prisma.conversation.findUnique({
+    where: { id: preview.conversation_id },
+  });
+  assert.equal(stored.state.constraints.quantity, 2);
+  assert.equal(stored.state.pendingConfirmation, null);
+  assert.equal(await prisma.order.count(), 0);
+});
+
+test('Hinglish "haan kar do" is an explicit approval only after a valid preview and places once', async () => {
+  const user = await evalUser({ budget: 500 });
+  const service = createServiceWithHistory();
+
+  const early = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'haan kar do',
+  });
+  assert.equal(early.outcome, 'informational', early.message);
+  assert.match(early.message, /no pending order preview/i);
+  assert.equal(early.usage.tool_calls, 0);
+  assert.equal(await prisma.order.count(), 0);
+
+  const preview = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: early.conversation_id,
+    text: 'order D0003',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+
+  const placed = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: early.conversation_id,
+    text: 'haan kar do',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(placed.outcome, 'order_placed', placed.message);
+  assert.equal(placed.usage.model_calls, 0);
+  assert.equal(placed.usage.provider_requests, 0);
+  assert.equal(placed.order.status, 'PLACED');
+  assert.equal(await prisma.order.count(), 1);
+
+  const replay = await service.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: early.conversation_id,
+    text: 'haan kar do',
+  });
+  assert.equal(replay.outcome, 'informational');
+  assert.equal(await prisma.order.count(), 1);
+});
+
+test('pending confirmation survives a service restart and invalid or stale state asks for a fresh preview', async () => {
+  const user = await evalUser({ budget: 500 });
+  const firstService = createServiceWithHistory();
+  const preview = await firstService.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'order D0003',
+  });
+  assert.equal(preview.outcome, 'preview_ready', preview.message);
+  assert.equal(await prisma.order.count(), 0);
+
+  const restartedService = createServiceWithHistory();
+  const placed = await restartedService.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: preview.conversation_id,
+    text: 'yes',
+    approvalId: preview.preview.confirmation_id,
+  });
+  assert.equal(placed.outcome, 'order_placed', placed.message);
+  assert.equal(placed.usage.model_calls, 0);
+  assert.equal(placed.order.total, 343);
+  assert.equal(await prisma.order.count(), 1);
+
+  const staleUser = await evalUser({ budget: 500 });
+  const stalePreview = await restartedService.runTurn({
+    userId: staleUser.userId,
+    token: staleUser.token,
+    text: 'order D0003',
+  });
+  assert.equal(stalePreview.outcome, 'preview_ready', stalePreview.message);
+  const persisted = await prisma.conversation.findUnique({
+    where: { id: stalePreview.conversation_id },
+  });
+  assert.equal(persisted.state.pendingConfirmation.stage, 'INITIAL');
+  assert.equal(
+    persisted.state.pendingConfirmation.id,
+    stalePreview.preview.confirmation_id
+  );
+
+  const laterService = createServiceWithHistory({
+    now: () => new Date(Date.now() + 10 * 60 * 1000),
+  });
+  const stale = await laterService.runTurn({
+    userId: staleUser.userId,
+    token: staleUser.token,
+    conversationId: stalePreview.conversation_id,
+    text: 'yes',
+    approvalId: stalePreview.preview.confirmation_id,
+  });
+  assert.equal(stale.outcome, 'safe_fallback');
+  assert.equal(stale.usage.tool_calls, 0);
+  assert.match(stale.message, /expired|fresh preview/i);
+  assert.ok(
+    stale.events.some(
+      (event) =>
+        event.type === 'warning' && event.code === 'CONFIRMATION_EXPIRED'
+    )
+  );
+  assert.equal(await prisma.order.count(), 1);
+  const afterStale = await prisma.conversation.findUnique({
+    where: { id: stalePreview.conversation_id },
+  });
+  assert.equal(afterStale.state.pendingConfirmation, null);
+
+  const invalidUser = await evalUser({ budget: 500 });
+  const invalidPreview = await restartedService.runTurn({
+    userId: invalidUser.userId,
+    token: invalidUser.token,
+    text: 'order D0003',
+  });
+  assert.equal(invalidPreview.outcome, 'preview_ready', invalidPreview.message);
+  const invalidStored = await prisma.conversation.findUnique({
+    where: { id: invalidPreview.conversation_id },
+  });
+  await prisma.conversation.update({
+    where: { id: invalidPreview.conversation_id },
+    data: {
+      state: {
+        ...invalidStored.state,
+        pendingConfirmation: {
+          ...invalidStored.state.pendingConfirmation,
+          stage: 'UNKNOWN',
+        },
+      },
+    },
+  });
+  const invalid = await createServiceWithHistory().runTurn({
+    userId: invalidUser.userId,
+    token: invalidUser.token,
+    conversationId: invalidPreview.conversation_id,
+    text: 'yes',
+    approvalId: invalidPreview.preview.confirmation_id,
+  });
+  assert.equal(invalid.outcome, 'safe_fallback');
+  assert.equal(invalid.usage.tool_calls, 0);
+  assert.ok(
+    invalid.events.some(
+      (event) =>
+        event.type === 'warning' && event.code === 'INVALID_CONFIRMATION'
+    )
+  );
+  assert.equal(await prisma.order.count(), 1);
+});
+
+test('two concurrent turns on one conversation return a clear conflict without stale approval', async () => {
+  const user = await evalUser({ budget: 500 });
+  const setupService = createServiceWithHistory();
+  const first = await setupService.runTurn({
+    userId: user.userId,
+    token: user.token,
+    text: 'something nice',
+  });
+  assert.equal(first.outcome, 'clarify');
+
+  let releaseModel;
+  const gate = new Promise((resolve) => {
+    releaseModel = resolve;
+  });
+  let enteredResolve;
+  const entered = new Promise((resolve) => {
+    enteredResolve = resolve;
+  });
+  const adapter = {
+    async complete() {
+      enteredResolve();
+      await gate;
+      return llmResult({
+        content: 'Here are eligible options from the search result.',
+      });
+    },
+  };
+  const llmService = createServiceWithHistory({
+    config: llmConfig,
+    modelAdapter: adapter,
+  });
+  const running = llmService.runTurn({
+    userId: user.userId,
+    token: user.token,
+    conversationId: first.conversation_id,
+    text: 'paneer under 300',
+  });
+  await entered;
+
+  await assert.rejects(
+    () =>
+      setupService.runTurn({
+        userId: user.userId,
+        token: user.token,
+        conversationId: first.conversation_id,
+        text: 'something else',
+      }),
+    (err) => err.status === 409 && err.code === 'CONVERSATION_BUSY'
+  );
+
+  releaseModel();
+  const completed = await running;
+  assert.equal(completed.mode, 'llm');
+  assert.equal(completed.outcome, 'informational', completed.message);
+  const stored = await prisma.conversation.findUnique({
+    where: { id: first.conversation_id },
+    include: { messages: true },
+  });
+  assert.equal(stored.version, 4);
+  assert.equal(stored.messages.length, 4);
+  assert.equal(stored.state.pendingConfirmation, null);
 });

@@ -1,5 +1,8 @@
 const APPROVAL_PATTERN =
-  /^(?:yes|yeah|yep|yup|confirm|confirmed|ok|okay|haan|han|haan\s+kar\s+do|yes\s+please|yes\s+confirm|place\s+it|go\s+ahead)[.!\s]*$/i;
+  /^(?:yes|yeah|yep|yup|confirm|confirmed|confirm\s+order|approve|approve\s+order|ok|okay|haan|han|haan\s+ji|haan\s+kar\s+do|yes\s+please|yes\s+confirm|yes\s+place\s+it|place\s+it|go\s+ahead)[.!\s]*$/i;
+
+const USUAL_PATTERN =
+  /\b(?:my\s+usual|usual\s+(?:order|again)|same\s+as\s+(?:last|usual|before)|repeat\s+(?:my\s+)?(?:last|usual)\s+order)\b/i;
 
 const UUID_PATTERN =
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
@@ -7,6 +10,10 @@ const DISH_ID_PATTERN = /\bD\d{4}\b/i;
 
 export function isExplicitApproval(text) {
   return APPROVAL_PATTERN.test(String(text ?? '').trim());
+}
+
+export function isUsualRequest(text) {
+  return USUAL_PATTERN.test(String(text ?? ''));
 }
 
 export function classifyIntent(text) {
@@ -21,6 +28,9 @@ export function classifyIntent(text) {
   ) {
     return 'track';
   }
+  if (isUsualRequest(value)) {
+    return 'usual';
+  }
   if (
     /\b(?:make\s+it|do\s+kar\s*do|change\s+(?:it\s+)?to|set\s+(?:the\s+)?quantity)\b/i.test(
       value
@@ -28,8 +38,18 @@ export function classifyIntent(text) {
   ) {
     return 'quantity_adjust';
   }
+  const acceptancePhrase =
+    /\b(?:accept|choose|pick|take|select|go\s+with|i(?:'ll|\s+will)?\s+(?:take|have))\b/i.test(
+      value
+    );
+  const acceptanceTarget =
+    DISH_ID_PATTERN.test(value) ||
+    /\b(?:first|second|third|1st|2nd|3rd|option\s*[123]|number\s*[123]|that|this|it|one)\b/i.test(
+      value
+    );
   if (
     /\b(?:add|remove|delete|clear\s+(?:the\s+)?cart|swap|replace)\b/i.test(value) ||
+    (acceptancePhrase && acceptanceTarget) ||
     (DISH_ID_PATTERN.test(value) &&
       /\b(?:order|buy|get|want|checkout|place)\b/i.test(value))
   ) {
@@ -71,7 +91,7 @@ export function formatSearchResponse(payload, { intent = 'search' } = {}) {
     const suggestions = Array.isArray(payload.suggestions)
       ? payload.suggestions.join(' ')
       : '';
-    return `I couldn't find an eligible match for those constraints.${suggestions ? ` ${suggestions}` : ''} I have not changed your cart or placed anything.`;
+    return `I couldn't find an eligible match for those constraints.${suggestions ? ` ${suggestions}` : ''} Tell me one specific dish, cuisine or restaurant to try instead. I have not changed your cart or placed anything.`;
   }
 
   const lines = [];
@@ -132,11 +152,36 @@ export function formatPreviewResponse(payload) {
     Array.isArray(payload.warnings) && payload.warnings.length > 0
       ? ` Warnings: ${payload.warnings.map((w) => w.message).join('; ')}.`
       : '';
+  const overBudget =
+    payload.over_budget === true
+      ? ` This total is above your saved default budget of ₹${
+          payload.default_budget ?? 'unknown'
+        }; confirming explicitly acknowledges the displayed overage.`
+      : '';
   return `Order preview (not yet an order):\n${lines.join('\n')}\nTotal: ₹${
     payload.total
   }, ETA: ${payload.eta_minutes ?? 'unknown'} min, stage: ${
     payload.approval_stage
-  }, expires: ${payload.expires_at}.${warnings} Confirm explicitly if you want to proceed.`;
+  }, expires: ${payload.expires_at}.${warnings}${overBudget} Confirm explicitly if you want to proceed.`;
+}
+
+export function formatReconfirmResponse(payload) {
+  return `${formatPreviewResponse(
+    payload
+  )} This order total is above ₹2000, so a second explicit confirmation is required. Reply yes again (or confirm) to place the order. No order has been placed yet.`;
+}
+
+function formatTimelineSuffix(payload) {
+  if (!Array.isArray(payload?.timeline) || payload.timeline.length === 0) {
+    return '';
+  }
+  const stages = payload.timeline
+    .map((entry) => {
+      const status = typeof entry?.status === 'string' ? entry.status : 'UNKNOWN';
+      return `${status}${entry?.completed === true ? '' : ' (upcoming)'}`;
+    })
+    .join(' → ');
+  return ` Timeline: ${stages}.`;
 }
 
 export function formatOrderResponse(payload, { cancelled = false } = {}) {
@@ -144,15 +189,211 @@ export function formatOrderResponse(payload, { cancelled = false } = {}) {
     return `I couldn't ${cancelled ? 'cancel' : 'look up'} that order: ${safeErrorText(payload)} No change was confirmed.`;
   }
   const status = payload.status ?? 'UNKNOWN';
+  const timeline = formatTimelineSuffix(payload);
   if (cancelled) {
     if (status !== 'CANCELLED') {
       return `That order could not be cancelled because its status is ${status}. No change was made.`;
     }
-    return `Order ${payload.order_id} is now CANCELLED. Total was ₹${payload.total}.`;
+    return `Order ${payload.order_id} is now CANCELLED. Total was ₹${payload.total}.${timeline}`;
   }
   return `Order ${payload.order_id} is ${status}. Total: ₹${payload.total}, ETA: ${
     payload.eta_minutes ?? 'unknown'
-  } min.`;
+  } min.${timeline}`;
+}
+
+function selectCandidateFromText(text, candidateIds) {
+  const value = String(text ?? '');
+  const ids = Array.isArray(candidateIds)
+    ? candidateIds.filter(
+        (id) => typeof id === 'string' && /^D\d{4}$/i.test(id)
+      )
+    : [];
+  if (ids.length === 0) return null;
+
+  const ordinals = [
+    [/\b(?:first|1st|option\s*1|number\s*1)\b/i, 0],
+    [/\b(?:second|2nd|option\s*2|number\s*2)\b/i, 1],
+    [/\b(?:third|3rd|option\s*3|number\s*3)\b/i, 2],
+  ];
+  for (const [pattern, index] of ordinals) {
+    if (pattern.test(value) && ids[index]) return ids[index].toUpperCase();
+  }
+  if (
+    ids.length === 1 &&
+    /\b(?:it|that|this|one)\b/i.test(value) &&
+    /\b(?:add|order|take|accept|choose|get|go\s+with)\b/i.test(value)
+  ) {
+    return ids[0].toUpperCase();
+  }
+  return null;
+}
+
+function eligibleDishesFromSearch(payload) {
+  const restaurants = Array.isArray(payload?.restaurants)
+    ? payload.restaurants
+    : [];
+  const dishes = [];
+  for (const restaurant of restaurants) {
+    const items = Array.isArray(restaurant?.dishes) ? restaurant.dishes : [];
+    for (const dish of items) {
+      if (dish && typeof dish.id === 'string') {
+        dishes.push({
+          ...dish,
+          restaurant_id: dish.restaurant_id ?? restaurant.id,
+          restaurant_name: restaurant.name ?? null,
+        });
+      }
+    }
+  }
+  return dishes;
+}
+
+function baseDishQuery(name) {
+  if (typeof name !== 'string') return null;
+  const cleaned = name
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(?:regular|special|combo|large|small|medium)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function formatAlternativeDishes(dishes) {
+  return dishes
+    .slice(0, 3)
+    .map(
+      (dish) =>
+        `- ${dish.name} (${dish.id}) from ${
+          dish.restaurant_name ?? dish.restaurant_id
+        } (${dish.restaurant_id}) — ₹${dish.price}, spice ${dish.spice_level}/5, ETA ${dish.eta_minutes} min`
+    )
+    .join('\n');
+}
+
+export async function planUsualTurn({
+  executeTool,
+  usual,
+  constraints,
+  query,
+  explicitQuantity = false,
+}) {
+  if (!usual) {
+    return {
+      assistantText:
+        "I don't have any past non-cancelled orders to base a usual on yet. Tell me what dish or cuisine you'd like, or share a dish id.",
+      outcome: 'clarify',
+      events: [],
+      records: [],
+    };
+  }
+
+  const records = [];
+  async function call(name, args) {
+    const result = await executeTool(name, args, { source: 'rules' });
+    records.push(result);
+    return result;
+  }
+
+  const priorReference = `prior order ${usual.priorOrderId}${
+    usual.priorPlacedAt ? ` placed ${usual.priorPlacedAt}` : ''
+  }`;
+  const usualLabel = `${usual.dishName} (${usual.dishId}) from ${
+    usual.restaurantName ?? usual.restaurantId
+  } (${usual.restaurantId})`;
+
+  // Recheck the current catalogue, city, availability, diet, allergens, price
+  // and active constraints through the real MCP tool surface.
+  const revalidation = await call('search_restaurants', {
+    restaurant_id: usual.restaurantId,
+    query: usual.dishId,
+  });
+  if (!revalidation.ok) {
+    return {
+      assistantText: `I couldn't verify whether your usual ${usualLabel} is currently available: ${safeErrorText(
+        revalidation.payload
+      )} I have not changed your cart or placed anything.`,
+      outcome: 'safe_fallback',
+      events: [],
+      records,
+    };
+  }
+  const currentDish = eligibleDishesFromSearch(revalidation.payload).find(
+    (dish) => dish.id.toUpperCase() === usual.dishId.toUpperCase()
+  );
+
+  if (!currentDish) {
+    const alternatives = await call('search_restaurants', {
+      ...(query ? { query } : {}),
+    });
+    const alternativeDishes = alternatives.ok
+      ? eligibleDishesFromSearch(alternatives.payload)
+      : [];
+    if (!alternatives.ok) {
+      return {
+        assistantText: `Your usual ${usualLabel}, based on ${priorReference}, is not currently eligible with your current profile, availability or constraints. I couldn't load safe alternatives right now. I have not changed your cart or placed anything.`,
+        outcome: 'safe_fallback',
+        events: [],
+        records,
+      };
+    }
+    const alternativeText =
+      alternativeDishes.length > 0
+        ? ` Safe alternatives for your current constraints include:\n${formatAlternativeDishes(
+            alternativeDishes
+          )}\nReply with a dish id (or say "accept ${alternativeDishes[0].id}") if you want me to prepare a fresh preview.`
+        : ' I could not find an eligible alternative for your current constraints. Tell me one specific dish, cuisine or restaurant to try instead.';
+    return {
+      assistantText: `Your usual ${usualLabel}, based on ${priorReference}, is not currently eligible with your current profile, availability or constraints.${alternativeText} I have not changed your cart or placed anything.`,
+      outcome: 'clarify',
+      events: [],
+      records,
+    };
+  }
+
+  // Add the revalidated dish and prepare a fresh preview; placement still
+  // requires a separate explicit human approval turn. Do not replay old cart
+  // quantities unless the current message explicitly requested one.
+  const quantity =
+    explicitQuantity === true && constraints.quantity > 1
+      ? constraints.quantity
+      : 1;
+  const addResult = await call('add_to_cart', {
+    dish_id: currentDish.id,
+    quantity,
+    operation: 'add',
+  });
+  if (!addResult.ok) {
+    return {
+      assistantText: `Your usual ${usualLabel}, based on ${priorReference}, is currently eligible, but I could not prepare it in your cart: ${safeErrorText(
+        addResult.payload
+      )} Your cart was not changed and no order was placed.`,
+      outcome: 'safe_fallback',
+      events: [],
+      records,
+    };
+  }
+
+  const preview = await call('preview_order', {});
+  if (!preview.ok) {
+    return {
+      assistantText: `I added your usual ${usualLabel} based on ${priorReference}, but I could not prepare a preview: ${safeErrorText(
+        preview.payload
+      )} No order was placed.`,
+      outcome: 'safe_fallback',
+      events: [],
+      records,
+    };
+  }
+
+  return {
+    assistantText: `Based on your ${priorReference}, your usual is ${usualLabel}. I rechecked current price, city, availability, diet and allergens with the live catalogue. ${formatPreviewResponse(
+      preview.payload
+    )} No order has been placed yet.`,
+    outcome: 'preview_ready',
+    events: [],
+    records,
+    preview: preview.payload,
+  };
 }
 
 function constraintsAreActionable({ constraints, query }) {
@@ -185,6 +426,66 @@ export async function planRulesTurn({
     const result = await executeTool(name, args, { source: 'rules' });
     records.push(result);
     return result;
+  }
+
+  async function searchWithAlternatives(queryValue, intentForFormat) {
+    const search = await call('search_restaurants', {
+      ...(queryValue ? { query: queryValue } : {}),
+      ...(constraints.preferredCuisine
+        ? { cuisine: constraints.preferredCuisine }
+        : {}),
+    });
+    if (!search.ok) {
+      return {
+        assistantText: formatSearchResponse(search.payload, {
+          intent: intentForFormat,
+        }),
+        outcome: 'safe_fallback',
+      };
+    }
+    const hasMatches =
+      Array.isArray(search.payload.restaurants) &&
+      search.payload.restaurants.length > 0;
+    if (hasMatches) {
+      return {
+        assistantText: formatSearchResponse(search.payload, {
+          intent: intentForFormat,
+        }),
+        outcome: 'informational',
+      };
+    }
+    if (!queryValue) {
+      return {
+        assistantText: formatSearchResponse(search.payload, {
+          intent: intentForFormat,
+        }),
+        outcome: 'clarify',
+      };
+    }
+    // Never silently substitute for an unknown dish/restaurant: surface real
+    // eligible alternatives and wait for the user's explicit acceptance.
+    const alternatives = await call('search_restaurants', {
+      ...(constraints.preferredCuisine
+        ? { cuisine: constraints.preferredCuisine }
+        : {}),
+    });
+    const alternativeDishes = alternatives.ok
+      ? eligibleDishesFromSearch(alternatives.payload)
+      : [];
+    if (alternatives.ok && alternativeDishes.length > 0) {
+      return {
+        assistantText: `I couldn't find an eligible match for "${queryValue}" with your current constraints. I have not changed your cart or placed anything. Eligible alternatives from the live catalogue are:\n${formatAlternativeDishes(
+          alternativeDishes
+        )}\nReply with a dish id (or say "accept ${alternativeDishes[0].id}") if you want me to prepare a fresh preview.`,
+        outcome: 'clarify',
+      };
+    }
+    return {
+      assistantText: formatSearchResponse(search.payload, {
+        intent: intentForFormat,
+      }),
+      outcome: 'clarify',
+    };
   }
 
   if (intent === 'cancel' || intent === 'track') {
@@ -262,6 +563,21 @@ export async function planRulesTurn({
       operation: 'set',
       quantity,
     });
+    if (
+      update.ok &&
+      /\b(?:yes|confirm|confirmed|order|place|checkout|approve)\b/i.test(
+        userText
+      )
+    ) {
+      const preview = await call('preview_order', {});
+      return {
+        assistantText: formatPreviewResponse(preview.payload),
+        outcome: preview.ok ? 'preview_ready' : 'safe_fallback',
+        events,
+        records,
+        preview: preview.ok ? preview.payload : null,
+      };
+    }
     return {
       assistantText: formatCartResponse(update.payload),
       outcome: update.ok ? 'cart_updated' : 'safe_fallback',
@@ -271,7 +587,166 @@ export async function planRulesTurn({
   }
 
   if (intent === 'cart_edit') {
-    const dishId = userText.match(DISH_ID_PATTERN)?.[0]?.toUpperCase();
+    const explicitDishIds = [
+      ...userText.matchAll(/\bD\d{4}\b/gi),
+    ].map((match) => match[0].toUpperCase());
+    const explicitDishId = explicitDishIds[0] ?? null;
+    const swapRequested =
+      /\b(?:swap|replace)\b/i.test(userText) ||
+      (/\b(?:change|switch)\b/i.test(userText) &&
+        /\b(?:for|to)\b/i.test(userText));
+    const previewAfterEdit =
+      /\b(?:order|buy|checkout|place|accept|confirm|yes|take|choose|pick|select)\b/i.test(
+        userText
+      );
+
+    if (swapRequested && explicitDishIds.length >= 2) {
+      const replaceResult = await call('add_to_cart', {
+        dish_id: explicitDishIds[0],
+        operation: 'replace',
+        replacement_dish_id: explicitDishIds[1],
+      });
+      if (!replaceResult.ok) {
+        return {
+          assistantText: formatCartResponse(replaceResult.payload),
+          outcome: 'safe_fallback',
+          events,
+          records,
+        };
+      }
+      const preview = await call('preview_order', {});
+      return {
+        assistantText: formatPreviewResponse(preview.payload),
+        outcome: preview.ok ? 'preview_ready' : 'safe_fallback',
+        events,
+        records,
+        preview: preview.ok ? preview.payload : null,
+      };
+    }
+
+    if (swapRequested) {
+      const cartResult = await call('view_cart', {});
+      if (!cartResult.ok) {
+        return {
+          assistantText: formatCartResponse(cartResult.payload, {
+            action: 'view',
+          }),
+          outcome: 'safe_fallback',
+          events,
+          records,
+        };
+      }
+      const items = Array.isArray(cartResult.payload.items)
+        ? cartResult.payload.items
+        : [];
+      if (items.length === 0) {
+        return {
+          assistantText:
+            'Your cart is empty, so there is nothing to swap yet. Tell me what you would like to order and I can prepare a preview.',
+          outcome: 'clarify',
+          events,
+          records,
+        };
+      }
+      const target = explicitDishId
+        ? items.find((item) => item.id.toUpperCase() === explicitDishId) ?? null
+        : items.length === 1
+          ? items[0]
+          : null;
+      if (!target) {
+        return {
+          assistantText:
+            'Which cart item should I replace? Please share the dish id.',
+          outcome: 'clarify',
+          events,
+          records,
+        };
+      }
+
+      const restaurantId = cartResult.payload.restaurant?.id;
+      const familyQuery = query ?? baseDishQuery(target.name);
+      let search = await call('search_restaurants', {
+        ...(familyQuery ? { query: familyQuery } : {}),
+        ...(restaurantId ? { restaurant_id: restaurantId } : {}),
+      });
+      let candidates = search.ok
+        ? eligibleDishesFromSearch(search.payload).filter(
+            (dish) => dish.id.toUpperCase() !== target.id.toUpperCase()
+          )
+        : [];
+      if (candidates.length === 0 && familyQuery && restaurantId) {
+        search = await call('search_restaurants', {
+          restaurant_id: restaurantId,
+        });
+        candidates = search.ok
+          ? eligibleDishesFromSearch(search.payload).filter(
+              (dish) => dish.id.toUpperCase() !== target.id.toUpperCase()
+            )
+          : [];
+      }
+      if (candidates.length === 0) {
+        return {
+          assistantText:
+            'I could not find an eligible dish matching your constraints at the same restaurant to swap in. Your cart is unchanged and no order was placed.',
+          outcome: 'informational',
+          events,
+          records,
+        };
+      }
+      // When the user did not name a replacement query, prefer candidates that
+      // share a meaningful name token with the current dish (for example
+      // "paneer") before falling back to the broad restaurant list.
+      if (!query && candidates.length > 1) {
+        const tokens = (baseDishQuery(target.name) ?? '')
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((token) => token.length >= 3);
+        if (tokens.length > 0) {
+          const related = candidates.filter(
+            (dish) =>
+              typeof dish.name === 'string' &&
+              tokens.some((token) => dish.name.toLowerCase().includes(token))
+          );
+          if (related.length > 0) {
+            candidates = [
+              ...related,
+              ...candidates.filter((dish) => !related.includes(dish)),
+            ];
+          }
+        }
+      }
+      const replacement = candidates[0];
+      const replaceResult = await call('add_to_cart', {
+        dish_id: target.id,
+        operation: 'replace',
+        replacement_dish_id: replacement.id,
+        quantity: target.quantity,
+      });
+      if (!replaceResult.ok) {
+        return {
+          assistantText: formatCartResponse(replaceResult.payload),
+          outcome: 'safe_fallback',
+          events,
+          records,
+        };
+      }
+      const preview = await call('preview_order', {});
+      return {
+        assistantText: `Replaced ${target.name} (${target.id}) with ${replacement.name} (${replacement.id}), keeping quantity ${target.quantity}. ${formatPreviewResponse(
+          preview.payload
+        )}`,
+        outcome: preview.ok ? 'preview_ready' : 'safe_fallback',
+        events,
+        records,
+        preview: preview.ok ? preview.payload : null,
+      };
+    }
+
+    const selectedCandidate = selectCandidateFromText(
+      userText,
+      state.lastCandidateIds
+    );
+    const dishId = explicitDishId ?? selectedCandidate;
     if (dishId) {
       const operation = /\b(?:remove|delete)\b/i.test(userText)
         ? 'remove'
@@ -293,7 +768,7 @@ export async function planRulesTurn({
           records,
         };
       }
-      if (/\b(?:order|buy|checkout|place)\b/i.test(userText)) {
+      if (previewAfterEdit) {
         const preview = await call('preview_order', {});
         return {
           assistantText: formatPreviewResponse(preview.payload),
@@ -311,6 +786,21 @@ export async function planRulesTurn({
       };
     }
 
+    if (
+      state.lastCandidateIds.length > 0 &&
+      /\b(?:add|order|take|accept|choose|get)\b/i.test(userText) &&
+      /\b(?:it|that|this|one|first|second|third|option)\b/i.test(userText)
+    ) {
+      return {
+        assistantText: `Which candidate dish should I use? Recent candidates: ${state.lastCandidateIds
+          .slice(0, 5)
+          .join(', ')}. Please share one dish id.`,
+        outcome: 'clarify',
+        events,
+        records,
+      };
+    }
+
     if (!constraintsAreActionable({ constraints, query })) {
       return {
         assistantText:
@@ -322,18 +812,8 @@ export async function planRulesTurn({
     }
     // Do not auto-add from a search result; show eligible candidates and wait
     // for explicit choice.
-    const search = await call('search_restaurants', {
-      ...(query ? { query } : {}),
-      ...(constraints.preferredCuisine
-        ? { cuisine: constraints.preferredCuisine }
-        : {}),
-    });
-    return {
-      assistantText: formatSearchResponse(search.payload, { intent: 'search' }),
-      outcome: search.ok ? 'informational' : 'safe_fallback',
-      events,
-      records,
-    };
+    const fallback = await searchWithAlternatives(query, 'search');
+    return { ...fallback, events, records };
   }
 
   if (!constraintsAreActionable({ constraints, query })) {
@@ -348,16 +828,6 @@ export async function planRulesTurn({
     };
   }
 
-  const search = await call('search_restaurants', {
-    ...(query ? { query } : {}),
-    ...(constraints.preferredCuisine
-      ? { cuisine: constraints.preferredCuisine }
-      : {}),
-  });
-  return {
-    assistantText: formatSearchResponse(search.payload, { intent }),
-    outcome: search.ok ? 'informational' : 'safe_fallback',
-    events,
-    records,
-  };
+  const result = await searchWithAlternatives(query, intent);
+  return { ...result, events, records };
 }

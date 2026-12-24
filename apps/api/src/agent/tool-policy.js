@@ -155,18 +155,11 @@ function applyConstraintsToCart(args, { profile, constraints, state }) {
       effective.maxEta
     );
   }
-  if (effective.minSpice != null) {
-    modelConstraints.min_spice = maxDefined(
-      modelConstraints.min_spice,
-      effective.minSpice
-    );
-  }
-  if (effective.maxSpice != null) {
-    modelConstraints.max_spice = minDefined(
-      modelConstraints.max_spice,
-      effective.maxSpice
-    );
-  }
+  // Spice preferences are conversational and use latest-value semantics, while
+  // persisted cart constraints can only tighten. Do not copy min/max spice into
+  // the cart so a follow-up such as "less spicy" can adjust the preference.
+  delete modelConstraints.min_spice;
+  delete modelConstraints.max_spice;
   if (diet === 'veg' || diet === 'jain') modelConstraints.veg = true;
 
   if (Object.keys(modelConstraints).length > 0) {
@@ -280,7 +273,7 @@ export function enforceToolPolicy({
     case 'add_to_cart': {
       const operation = args.operation ?? 'add';
       const intent = classifyIntent(userText ?? '');
-      if (!['order', 'cart_edit', 'quantity_adjust'].includes(intent)) {
+      if (!['order', 'cart_edit', 'quantity_adjust', 'usual'].includes(intent)) {
         return reject(
           'ORDER_INTENT_REQUIRED',
           'Only add or change cart items when the user explicitly asks to order or edit the cart; search-only requests must not mutate the cart.'

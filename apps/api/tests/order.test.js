@@ -342,7 +342,9 @@ test('D03 cancellation is allowed at PLACED and rejected once preparation begins
   const placedEarly = await placeDishOrder(app, user);
   const earlyCancel = await cancelOrder(user, placedEarly.order_id);
   assert.equal(earlyCancel.status, 200, JSON.stringify(earlyCancel.body));
+  assertDetailShape(earlyCancel.body);
   assert.equal(earlyCancel.body.status, 'CANCELLED');
+  assert.equal(earlyCancel.body.cancelable, false);
   assert.equal(earlyCancel.body.cancelled_at, T0_ISO);
   assert.deepEqual(
     earlyCancel.body.timeline.map((event) => [event.status, event.offset_seconds]),
@@ -351,25 +353,63 @@ test('D03 cancellation is allowed at PLACED and rejected once preparation begins
       ['CANCELLED', 0],
     ]
   );
+  assert.deepEqual(completedStatuses(earlyCancel.body.timeline), [
+    'PLACED',
+    'CANCELLED',
+  ]);
 
   const placed = await placeDishOrder(app, user);
   const orderId = placed.order_id;
-  advance(25);
-  for (const seconds of [25, 55, 90, 300]) {
+  const cases = [
+    [25, 'PREPARING', ['PLACED', 'ACCEPTED', 'PREPARING']],
+    [55, 'OUT_FOR_DELIVERY', ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY']],
+    [90, 'DELIVERED', ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']],
+    [300, 'DELIVERED', ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']],
+  ];
+  for (const [seconds, status, completed] of cases) {
     currentTime = Date.parse(T0_ISO) + seconds * 1000;
     const res = await cancelOrder(user, orderId);
     assert.equal(res.status, 409, `at ${seconds}s: ${JSON.stringify(res.body)}`);
     assert.equal(res.body.error.code, 'ORDER_TOO_LATE');
     assert.equal(typeof res.body.error.message, 'string');
+    assert.match(res.body.error.message, /cancel|prepar/i);
+
+    const detail = await getOrder(user, orderId);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assertDetailShape(detail.body);
+    assert.equal(detail.body.status, status, `at ${seconds}s`);
+    assert.equal(detail.body.cancelable, false);
+    assert.equal(detail.body.cancelled_at, null);
+    assert.deepEqual(completedStatuses(detail.body.timeline), completed);
+    assert.equal(
+      detail.body.timeline.some((event) => event.status === 'CANCELLED'),
+      false
+    );
+    assert.equal(
+      detail.body.timeline.length,
+      5,
+      'timeline still exposes the active delivery stages'
+    );
+
     const stored = await prisma.order.findUnique({ where: { id: orderId } });
     assert.equal(stored.cancelledAt, null);
   }
 
-  currentTime = Date.parse(T0_ISO) + 90 * 1000;
-  const detail = await getOrder(user, orderId);
-  assert.equal(detail.body.status, 'DELIVERED');
-  assert.equal(detail.body.cancelled_at, null);
-  assert.equal(detail.body.cancelable, false);
+  currentTime = Date.parse(T0_ISO) + 300 * 1000;
+  const list = await getOrders(user);
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  const delivered = list.body.orders.find((order) => order.order_id === orderId);
+  assert.ok(delivered);
+  assert.equal(delivered.status, 'DELIVERED');
+  assert.equal(delivered.cancelable, false);
+  assert.equal(delivered.cancelled_at, null);
+  assert.deepEqual(completedStatuses(delivered.timeline), [
+    'PLACED',
+    'ACCEPTED',
+    'PREPARING',
+    'OUT_FOR_DELIVERY',
+    'DELIVERED',
+  ]);
 });
 
 test('D04 an app restart derives status from persisted timestamps', async () => {
@@ -381,6 +421,7 @@ test('D04 an app restart derives status from persisted timestamps', async () => 
   advance(5);
   const cancelRes = await cancelOrder(otherUser, cancelled.order_id);
   assert.equal(cancelRes.status, 200, JSON.stringify(cancelRes.body));
+  assertDetailShape(cancelRes.body);
   assert.equal(cancelRes.body.status, 'CANCELLED');
 
   advance(25); // T0 + 30s
@@ -388,13 +429,26 @@ test('D04 an app restart derives status from persisted timestamps', async () => 
 
   const activeAfterRestart = await getOrder(user, active.order_id, restartedApp);
   assert.equal(activeAfterRestart.status, 200, JSON.stringify(activeAfterRestart.body));
+  assertDetailShape(activeAfterRestart.body);
   assert.equal(activeAfterRestart.body.status, 'PREPARING');
   assert.equal(activeAfterRestart.body.cancelable, false);
-  assert.deepEqual(completedStatuses(activeAfterRestart.body.timeline), [
-    'PLACED',
-    'ACCEPTED',
-    'PREPARING',
-  ]);
+  assert.equal(activeAfterRestart.body.placed_at, T0_ISO);
+  assert.equal(activeAfterRestart.body.cancelled_at, null);
+  assert.deepEqual(
+    activeAfterRestart.body.timeline.map((event) => [
+      event.status,
+      event.offset_seconds,
+      event.at,
+      event.completed,
+    ]),
+    [
+      ['PLACED', 0, isoAt(0), true],
+      ['ACCEPTED', 10, isoAt(10), true],
+      ['PREPARING', 25, isoAt(25), true],
+      ['OUT_FOR_DELIVERY', 55, isoAt(55), false],
+      ['DELIVERED', 90, isoAt(90), false],
+    ]
+  );
 
   const cancelledAfterRestart = await getOrder(
     otherUser,
@@ -406,25 +460,70 @@ test('D04 an app restart derives status from persisted timestamps', async () => 
     200,
     JSON.stringify(cancelledAfterRestart.body)
   );
+  assertDetailShape(cancelledAfterRestart.body);
   assert.equal(cancelledAfterRestart.body.status, 'CANCELLED');
+  assert.equal(cancelledAfterRestart.body.cancelable, false);
   assert.equal(cancelledAfterRestart.body.cancelled_at, isoAt(5));
+  assert.deepEqual(
+    cancelledAfterRestart.body.timeline.map((event) => [
+      event.status,
+      event.offset_seconds,
+      event.at,
+      event.completed,
+    ]),
+    [
+      ['PLACED', 0, isoAt(0), true],
+      ['CANCELLED', 5, isoAt(5), true],
+    ]
+  );
+
+  const restartedList = await getOrders(user, restartedApp);
+  assert.equal(restartedList.status, 200, JSON.stringify(restartedList.body));
+  assert.equal(restartedList.body.orders.length, 1);
+  assertSummaryShape(restartedList.body.orders[0]);
+  assert.equal(restartedList.body.orders[0].status, 'PREPARING');
+  assert.deepEqual(
+    completedStatuses(restartedList.body.orders[0].timeline),
+    ['PLACED', 'ACCEPTED', 'PREPARING']
+  );
 
   // The persisted cancellation remains terminal even long after restart.
   advance(500);
   const laterRestart = createApp({ db: prisma, config, now: clock });
   const delivered = await getOrder(user, active.order_id, laterRestart);
+  assert.equal(delivered.status, 200, JSON.stringify(delivered.body));
   assert.equal(delivered.body.status, 'DELIVERED');
+  assert.equal(delivered.body.placed_at, T0_ISO);
+  assert.deepEqual(completedStatuses(delivered.body.timeline), [
+    'PLACED',
+    'ACCEPTED',
+    'PREPARING',
+    'OUT_FOR_DELIVERY',
+    'DELIVERED',
+  ]);
   const stillCancelled = await getOrder(otherUser, cancelled.order_id, laterRestart);
+  assert.equal(stillCancelled.status, 200, JSON.stringify(stillCancelled.body));
   assert.equal(stillCancelled.body.status, 'CANCELLED');
   assert.equal(stillCancelled.body.cancelled_at, isoAt(5));
   assert.deepEqual(completedStatuses(stillCancelled.body.timeline), [
     'PLACED',
     'CANCELLED',
   ]);
+  assert.deepEqual(
+    stillCancelled.body.timeline.map((event) => [event.status, event.at]),
+    [
+      ['PLACED', isoAt(0)],
+      ['CANCELLED', isoAt(5)],
+    ]
+  );
 
   const cancelledList = await getOrders(otherUser, laterRestart);
+  assert.equal(cancelledList.status, 200, JSON.stringify(cancelledList.body));
   assert.equal(cancelledList.body.orders.length, 1);
+  assertSummaryShape(cancelledList.body.orders[0]);
   assert.equal(cancelledList.body.orders[0].status, 'CANCELLED');
+  assert.equal(cancelledList.body.orders[0].cancelled_at, isoAt(5));
+  assert.deepEqual(cancelledList.body.orders[0].timeline, stillCancelled.body.timeline);
 });
 
 test('D05 orders are owner scoped; another user cannot track or cancel', async () => {
