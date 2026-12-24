@@ -1,0 +1,521 @@
+import { useEffect, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import {
+  Eye,
+  EyeOff,
+  ArrowRight,
+  ShieldCheck,
+  MapPin,
+  History,
+} from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Brand, Button, Field, StateNotice, ThemeSelection } from "./ui";
+import { AppFrame } from "./workspace";
+import { useGenie } from "@/hooks/use-genie";
+import { formatINR, TrackingTimeline } from "./commerce";
+export const CITIES = [
+  "Bengaluru",
+  "Mumbai",
+  "Delhi",
+  "Hyderabad",
+  "Chennai",
+  "Pune",
+];
+export const DIETS = ["veg", "jain", "eggetarian", "nonveg"];
+export const ALLERGENS = [
+  "peanut",
+  "tree_nut",
+  "dairy",
+  "egg",
+  "gluten",
+  "shellfish",
+  "soy",
+];
+function useFormReady() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  return ready;
+}
+const readable = (s) => s.replaceAll("_", " ");
+export function ProfileSetup({
+  profile,
+  onSubmit,
+  busy,
+  error,
+  submitLabel = "Save preferences",
+}) {
+  const ready = useFormReady();
+  const [city, setCity] = useState(profile?.city || "");
+  const [approximate, setApproximate] = useState(
+    profile?.approximateCityCenter ?? true,
+  );
+  const [diet, setDiet] = useState(profile?.diet || "veg");
+  const [notice, setNotice] = useState("");
+  return (
+    <form
+      method="post"
+      className="space-y-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!city) {
+          setNotice("Please choose one of the six cities.");
+          return;
+        }
+        const f = new FormData(e.currentTarget);
+        const value = {
+          name: f.get("name"),
+          city,
+          diet,
+          allergens: f.getAll("allergens"),
+          budget: Number(f.get("budget")),
+          address: f.get("address"),
+          approximateCityCenter: approximate,
+          ...(approximate
+            ? {}
+            : {
+                latitude: Number(f.get("latitude")),
+                longitude: Number(f.get("longitude")),
+              }),
+        };
+        if (!onSubmit) {
+          setNotice(
+            "Connect your profile endpoint to save these preferences. Nothing has been saved.",
+          );
+          return;
+        }
+        onSubmit(value);
+      }}
+    >
+      <Field label="Your name">
+        <input
+          className="input"
+          name="name"
+          autoComplete="name"
+          defaultValue={profile?.name || ""}
+          required
+          placeholder="What should Genie call you?"
+        />
+      </Field>
+      <Field label="Your city">
+        <Select value={city} onValueChange={setCity}>
+          <SelectTrigger className="w-full input" aria-label="Your city">
+            <SelectValue placeholder="Choose your city" />
+          </SelectTrigger>
+          <SelectContent>
+            {CITIES.map((c) => (
+              <SelectItem key={c} value={c}>
+                {c}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      <fieldset>
+        <legend className="field-label">How do you like to eat?</legend>
+        <div className="choice-grid">
+          {DIETS.map((d) => (
+            <label className={`choice ${diet === d ? "selected" : ""}`} key={d}>
+              <input
+                type="radio"
+                name="diet"
+                value={d}
+                checked={diet === d}
+                onChange={() => setDiet(d)}
+              />
+              {d === "nonveg"
+                ? "Non-vegetarian"
+                : d === "veg"
+                  ? "Vegetarian"
+                  : d === "jain"
+                    ? "Jain"
+                    : "Eggetarian"}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="field-label">Allergens to avoid</legend>
+        <p className="text-xs text-muted-foreground mb-3">
+          Select all that apply. The server verifies dish suitability.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {ALLERGENS.map((a) => (
+            <label className="allergen-choice" key={a}>
+              <input
+                type="checkbox"
+                name="allergens"
+                value={a}
+                defaultChecked={profile?.allergens?.includes(a)}
+              />
+              <span className="capitalize">{readable(a)}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <Field
+        label="Default meal budget (INR)"
+        hint="Your starting budget, not an automatic spending authorization."
+      >
+        <input
+          name="budget"
+          className="input"
+          type="number"
+          min="1"
+          step="1"
+          required
+          defaultValue={profile?.budget ?? 500}
+        />
+      </Field>
+      <Field label="Delivery address">
+        <textarea
+          className="input"
+          name="address"
+          rows={3}
+          autoComplete="street-address"
+          required
+          placeholder="House, street and neighbourhood"
+          defaultValue={profile?.address || ""}
+        />
+      </Field>
+      <fieldset>
+        <legend className="field-label">Delivery location</legend>
+        <label className="flex gap-2 text-sm items-start">
+          <input
+            type="checkbox"
+            checked={approximate}
+            onChange={(e) => setApproximate(e.target.checked)}
+          />
+          <span>
+            Use approximate city center
+            <p className="text-xs text-muted-foreground mt-1">
+              This is an approximate location, not your exact delivery
+              coordinates.
+            </p>
+          </span>
+        </label>
+        {!approximate && (
+          <div className="grid grid-cols-2 gap-3 mt-4">
+            <Field label="Latitude">
+              <input
+                className="input"
+                name="latitude"
+                type="number"
+                min="-90"
+                max="90"
+                step="any"
+                required
+                defaultValue={profile?.latitude}
+              />
+            </Field>
+            <Field label="Longitude">
+              <input
+                className="input"
+                name="longitude"
+                type="number"
+                min="-180"
+                max="180"
+                step="any"
+                required
+                defaultValue={profile?.longitude}
+              />
+            </Field>
+          </div>
+        )}
+      </fieldset>
+      {(error || notice) && (
+        <p className="notice" role="alert">
+          {error || notice}
+        </p>
+      )}
+      <Button className="w-full" disabled={busy || !ready}>
+        {busy ? "Saving…" : submitLabel}
+        <ArrowRight size={16} />
+      </Button>
+    </form>
+  );
+}
+export function LoginForm({ onSubmit, busy, error, signup = false }) {
+  const ready = useFormReady();
+  const [visible, setVisible] = useState(false);
+  const [notice, setNotice] = useState("");
+  return (
+    <form
+      method="post"
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = new FormData(e.currentTarget);
+        if (!onSubmit) {
+          setNotice(
+            "Account service is not connected. No account or session has been created.",
+          );
+          return;
+        }
+        onSubmit({ email: form.get("email"), password: form.get("password") });
+      }}
+    >
+      <Field label="Email address">
+        <input
+          className="input"
+          name="email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          required
+        />
+      </Field>
+      <Field
+        label="Password"
+        hint={
+          signup
+            ? "Use at least 8 characters. Your service validates the password."
+            : undefined
+        }
+      >
+        <div className="relative">
+          <input
+            className="input w-full pr-12"
+            name="password"
+            aria-label="Password"
+            type={visible ? "text" : "password"}
+            autoComplete={signup ? "new-password" : "current-password"}
+            minLength={signup ? 8 : 1}
+            required
+            placeholder={signup ? "Create a password" : "Enter your password"}
+          />
+          <button
+            className="absolute right-3 top-3"
+            type="button"
+            aria-label={visible ? "Hide password" : "Show password"}
+            onClick={() => setVisible(!visible)}
+          >
+            {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+          </button>
+        </div>
+      </Field>
+      {(error || notice) && (
+        <p className="notice" role="alert">
+          {error || notice}
+        </p>
+      )}
+      <Button className="w-full" disabled={busy || !ready}>
+        {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
+        <ArrowRight size={16} />
+      </Button>
+    </form>
+  );
+}
+export function AuthPage({ signup = false }) {
+  const { actions, busy, authError, signupNeedsProfile } = useGenie();
+  return (
+    <div className="auth-layout">
+      <section className="auth-story">
+        <Link to="/">
+          <Brand />
+        </Link>
+        <div>
+          <span className="eyebrow">YOUR PERSONAL FOOD GENIE</span>
+          <h1>
+            Good taste.
+            <br />
+            Better company.
+          </h1>
+          <p>
+            A little less deciding.
+            <br />A lot more enjoying.
+          </p>
+          <div className="mt-10 flex gap-2 text-sm">
+            <ShieldCheck size={18} />
+            Always your choice. Always simulated.
+          </div>
+        </div>
+        <p className="text-xs">
+          Made for six cities. And your very own tastes.
+        </p>
+      </section>
+      <div className="auth-panel">
+        <header className="account-header">
+          <Link to="/" className="text-xs text-muted-foreground">
+            ← Back to home
+          </Link>
+          <ThemeSelection />
+        </header>
+        <main className="auth-form">
+          <h2 className="text-3xl font-semibold tracking-tight">
+            {signupNeedsProfile
+              ? "Make Genie yours"
+              : signup
+                ? "A seat at your table."
+                : "Welcome back."}
+          </h2>
+          <p className="text-sm text-muted-foreground mt-3 mb-8">
+            {signup
+              ? "Create your account, then tell us your food preferences."
+              : "Sign in for food that fits your mood."}
+          </p>
+          {signupNeedsProfile ? (
+            <ProfileSetup
+              onSubmit={actions.saveProfile}
+              busy={busy}
+              error={authError}
+            />
+          ) : (
+            <LoginForm
+              signup={signup}
+              onSubmit={signup ? actions.signup : actions.login}
+              busy={busy}
+              error={authError}
+            />
+          )}
+          <p className="text-xs text-center mt-6">
+            {signup ? "Already have an account?" : "New around here?"}{" "}
+            <Link
+              to={signup ? "/login" : "/signup"}
+              className="font-semibold underline"
+            >
+              {signup ? "Sign in" : "Create an account"}
+            </Link>
+          </p>
+          <p className="text-xs text-muted-foreground text-center mt-8">
+            All orders are simulated
+          </p>
+        </main>
+      </div>
+    </div>
+  );
+}
+export function ProfileEditor({ profile, onSave, onLogout, busy, error }) {
+  return (
+    <div className="surface p-6 sm:p-8">
+      <div className="notice mb-7">
+        <ShieldCheck size={18} />
+        <span>
+          Changing preferences invalidates any pending checkout preview. You’ll
+          review a fresh order before approval.
+        </span>
+      </div>
+      <ProfileSetup
+        profile={profile}
+        onSubmit={onSave}
+        busy={busy}
+        error={error}
+      />
+      {onLogout && (
+        <Button variant="outline" className="mt-5 w-full" onClick={onLogout}>
+          Sign out
+        </Button>
+      )}
+    </div>
+  );
+}
+export function SettingsPage() {
+  const data = useGenie();
+  return (
+    <AppFrame current="settings" data={data}>
+      <main className="standard-page">
+        <span className="eyebrow">MADE FOR YOU</span>
+        <h1>Your preferences</h1>
+        <p className="page-subtitle">
+          A few details to help Genie find your kind of food.
+        </p>
+        <ProfileEditor
+          profile={data.profile}
+          onSave={data.actions.saveProfile}
+          onLogout={data.actions.logout}
+          busy={data.busy}
+          error={data.profileError}
+        />
+      </main>
+    </AppFrame>
+  );
+}
+export function OrderHistory({
+  orders = [],
+  onRepeat,
+  onCancel,
+  state,
+  onRetry,
+}) {
+  const [selected, setSelected] = useState(null);
+  return (
+    <>
+      <StateNotice state={state} onRetry={onRetry} />
+      {orders.length ? (
+        <div className="space-y-4">
+          {orders.map((o) => (
+            <article className="surface p-5" key={o.id}>
+              <div className="flex justify-between gap-4">
+                <h2 className="font-semibold">{o.title}</h2>
+                <strong>{formatINR(o.total)}</strong>
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                {o.date} · {o.status} · {o.id}
+              </p>
+              <p className="text-sm mt-4">{o.summary}</p>
+              <div className="flex gap-3 mt-5">
+                <Button
+                  variant="outline"
+                  onClick={() => setSelected(selected?.id === o.id ? null : o)}
+                >
+                  View details
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={!onRepeat}
+                  onClick={() => onRepeat(o.id)}
+                >
+                  Ask for this again
+                </Button>
+              </div>
+              {selected?.id === o.id && (
+                <TrackingTimeline order={o} onCancel={onCancel} />
+              )}
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="surface empty-page">
+          <span className="empty-bag">
+            <History size={32} />
+          </span>
+          <h2 className="text-lg font-semibold">Your food story starts here</h2>
+          <p className="text-sm text-muted-foreground mt-3 max-w-xs">
+            Server-confirmed simulated orders will appear here. Nothing has been
+            placed yet.
+          </p>
+          <Link to="/genie" className="btn btn-primary mt-6">
+            Ask Genie
+            <ArrowRight size={16} />
+          </Link>
+        </div>
+      )}
+    </>
+  );
+}
+export function OrdersPage() {
+  const data = useGenie();
+  return (
+    <AppFrame current="orders" data={data}>
+      <main className="standard-page">
+        <span className="eyebrow">YOUR TABLE, YOUR HISTORY</span>
+        <h1>Your orders</h1>
+        <p className="page-subtitle">
+          Your past picks, all in one place. All orders are simulated.
+        </p>
+        <OrderHistory
+          orders={data.orders}
+          state={data.ordersState}
+          onRetry={data.actions.refreshOrders}
+          onRepeat={data.actions.repeatOrder}
+          onCancel={data.actions.cancelOrder}
+        />
+      </main>
+    </AppFrame>
+  );
+}

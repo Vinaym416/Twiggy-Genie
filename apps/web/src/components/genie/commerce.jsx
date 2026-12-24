@@ -1,0 +1,408 @@
+import {
+  ShoppingBag,
+  Plus,
+  Minus,
+  ArrowRight,
+  Clock3,
+  Star,
+  ShieldCheck,
+  Check,
+  X,
+  Leaf,
+} from "lucide-react";
+import { Button, StateNotice } from "./ui";
+export const formatINR = (value) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(value);
+export function DishCard({ dish, onAdd, onAsk, pending = false }) {
+  return (
+    <article className="dish-card">
+      {dish.imageUrl && (
+        <img
+          src={dish.imageUrl}
+          alt={dish.name}
+          className="h-36 w-full object-cover"
+          loading="lazy"
+        />
+      )}
+      <div className="p-4">
+        <p className="text-xs text-muted-foreground">{dish.restaurant}</p>
+        <h3 className="font-semibold mt-1">{dish.name}</h3>
+        <div className="flex flex-wrap gap-2 mt-2">
+          {(dish.dietaryBadges || []).map((b) => (
+            <span className="tag" key={b}>
+              <Leaf size={11} />
+              {b}
+            </span>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground my-3">
+          <span className="flex gap-1">
+            <Clock3 size={13} />
+            {dish.eta}
+          </span>
+          <span className="flex gap-1">
+            <Star size={13} />
+            {dish.rating}
+          </span>
+        </div>
+        {dish.allergens?.length > 0 && (
+          <p className="text-xs mb-3">Allergens: {dish.allergens.join(", ")}</p>
+        )}
+        <div className="flex justify-between items-center">
+          <strong>{formatINR(dish.price)}</strong>
+          <Button
+            variant="outline"
+            disabled={!onAdd || pending}
+            onClick={() => onAdd(dish.id)}
+          >
+            <Plus size={14} />
+            Add
+          </Button>
+        </div>
+        {onAsk && (
+          <button
+            className="text-xs underline mt-3"
+            onClick={() => onAsk(dish.id)}
+          >
+            Ask Genie about this dish
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+export function ClarificationCard({
+  question,
+  suggestions = [],
+  onAnswer,
+  busy,
+}) {
+  return (
+    <form
+      className="surface p-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = new FormData(e.currentTarget).get("answer");
+        if (value?.trim()) onAnswer?.(value.trim());
+      }}
+    >
+      <h3 className="font-semibold mb-3">{question}</h3>
+      <div className="flex flex-wrap gap-2 mb-3">
+        {suggestions.map((s) => (
+          <Button
+            key={s}
+            variant="outline"
+            disabled={busy || !onAnswer}
+            onClick={() => onAnswer(s)}
+            type="button"
+          >
+            {s}
+          </Button>
+        ))}
+      </div>
+      <label className="sr-only" htmlFor="clarification">
+        Your answer
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="clarification"
+          name="answer"
+          required
+          className="input flex-1 min-w-0"
+          placeholder="Tell Genie your preference"
+        />
+        <Button disabled={busy || !onAnswer}>Send</Button>
+      </div>
+    </form>
+  );
+}
+export function NoMatchState({
+  message = "No dishes match all your preferences.",
+  alternatives = [],
+  onSelect,
+}) {
+  return (
+    <div className="surface p-5">
+      <ShieldCheck className="mb-3 text-foreground" />
+      <h3 className="font-semibold">Let’s find a safer fit</h3>
+      <p className="text-sm text-muted-foreground mt-2">
+        {message} Your dietary restrictions won’t be relaxed automatically.
+      </p>
+      {alternatives.map((a) => (
+        <Button
+          className="mt-3 mr-2"
+          variant="outline"
+          key={a.id}
+          disabled={!onSelect}
+          onClick={() => onSelect(a.id)}
+        >
+          {a.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+export function LiveCart({
+  cart,
+  state,
+  onQuantity,
+  onRemove,
+  onReview,
+  onRetry,
+  busy = false,
+}) {
+  const items = cart?.items || [];
+  return (
+    <div className="cart-content">
+      <div className="flex justify-between items-center">
+        <h2 className="font-semibold text-lg flex items-center gap-2">
+          <ShoppingBag size={19} />
+          Your cart
+        </h2>
+        <span className="count">{items.length}</span>
+      </div>
+      <p className="text-xs text-muted-foreground mt-2">
+        A little closer to something delicious.
+      </p>
+      <StateNotice state={state} onRetry={onRetry} />
+      {items.length ? (
+        <div className="space-y-5 mt-7">
+          {items.map((item) => (
+            <div key={item.id} className="border-b pb-5">
+              <div className="flex justify-between gap-3">
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    {item.restaurant}
+                  </p>
+                  <h3 className="text-sm font-medium mt-1">{item.name}</h3>
+                </div>
+                <strong className="text-sm">{formatINR(item.lineTotal)}</strong>
+              </div>
+              <div className="flex justify-between items-center mt-3">
+                <div className="quantity">
+                  <button
+                    aria-label={`Decrease ${item.name}`}
+                    disabled={!onQuantity || busy || item.quantity <= 1}
+                    onClick={() => onQuantity(item.id, item.quantity - 1)}
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <span>{item.quantity}</span>
+                  <button
+                    aria-label={`Increase ${item.name}`}
+                    disabled={!onQuantity || busy}
+                    onClick={() => onQuantity(item.id, item.quantity + 1)}
+                  >
+                    <Plus size={13} />
+                  </button>
+                </div>
+                <button
+                  aria-label={`Remove ${item.name}`}
+                  className="text-xs underline text-muted-foreground"
+                  disabled={!onRemove || busy}
+                  onClick={() => onRemove(item.id)}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="cart-empty">
+          <span className="empty-bag">
+            <ShoppingBag size={35} strokeWidth={1.2} />
+          </span>
+          <h3>Your next meal starts here</h3>
+          <p>
+            Tell Genie what you’re craving.
+            <br />
+            Your picks will appear here.
+          </p>
+        </div>
+      )}
+      <div className="mt-auto">
+        <div className="cart-tip">
+          <ShieldCheck size={17} className="shrink-0" />
+          <p>
+            You’re in control.
+            <br />
+            <span className="text-muted-foreground">
+              Nothing is ordered without your approval.
+            </span>
+          </p>
+        </div>
+        {cart?.warnings?.map((w) => (
+          <p key={w} className="notice">
+            {w}
+          </p>
+        ))}
+        {items.length > 0 && (
+          <div className="text-sm space-y-2 mt-5">
+            {cart.charges?.map((c) => (
+              <div className="flex justify-between" key={c.label}>
+                <span>{c.label}</span>
+                <span>{formatINR(c.amount)}</span>
+              </div>
+            ))}
+            <div className="flex justify-between text-base font-semibold">
+              <span>Total</span>
+              <span>{formatINR(cart.total)}</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Estimated delivery · {cart.eta}
+            </p>
+          </div>
+        )}
+        <Button
+          className="w-full mt-5"
+          disabled={!items.length || !onReview || busy || state === "offline"}
+          onClick={onReview}
+        >
+          Review order
+          <ArrowRight size={16} />
+        </Button>
+        <p className="text-[10px] text-center text-muted-foreground mt-3">
+          All orders are simulated
+        </p>
+      </div>
+    </div>
+  );
+}
+export function CheckoutPreview({
+  preview,
+  onApprove,
+  onChange,
+  onCancel,
+  onRefresh,
+  busy = false,
+  now = Date.now(),
+}) {
+  if (!preview) return null;
+  const stale =
+    preview.stale || !preview.expiresAt || now >= Date.parse(preview.expiresAt);
+  const second = preview.stage === "RECONFIRM_REQUIRED";
+  const needsSecond = preview.total > 2000;
+  return (
+    <section className="surface p-5" aria-label="Checkout preview">
+      <div className="flex justify-between">
+        <h3 className="font-semibold">
+          {second ? "One more confirmation" : "Review your exact order"}
+        </h3>
+        <ShieldCheck size={20} />
+      </div>
+      <p className="text-xs text-muted-foreground mt-2">
+        All orders are simulated
+      </p>
+      {preview.items.map((i) => (
+        <div key={i.id} className="flex justify-between text-sm border-b py-3">
+          <span>
+            {i.quantity} × {i.name}
+          </span>
+          <span>{formatINR(i.lineTotal)}</span>
+        </div>
+      ))}
+      {preview.charges?.map((c) => (
+        <div className="flex justify-between text-sm py-1" key={c.label}>
+          <span>{c.label}</span>
+          <span>{formatINR(c.amount)}</span>
+        </div>
+      ))}
+      <div className="flex justify-between font-semibold py-4">
+        <span>Total</span>
+        <span>{formatINR(preview.total)}</span>
+      </div>
+      <p className="text-sm">{preview.address}</p>
+      <p className="text-xs text-muted-foreground mt-2">
+        ETA {preview.eta} · Expires{" "}
+        {new Date(preview.expiresAt).toLocaleTimeString("en-IN")}
+      </p>
+      {preview.warnings?.map((w) => (
+        <p key={w} className="notice">
+          {w}
+        </p>
+      ))}
+      {needsSecond && (
+        <p className="notice">
+          {second
+            ? "This order is above ₹2,000. Confirm again to authorize placement."
+            : "This order is above ₹2,000. A separate second approval will be required."}
+        </p>
+      )}
+      {stale ? (
+        <StateNotice state="stale" onRetry={onRefresh} />
+      ) : (
+        <Button
+          className="mt-4"
+          disabled={busy || !onApprove || !preview.approvalId}
+          onClick={() =>
+            onApprove({
+              approvalId: preview.approvalId,
+              text: second ? "Confirm again" : "Approve order",
+              stage: preview.stage,
+            })
+          }
+        >
+          {second ? "Confirm again" : "Approve order"}
+        </Button>
+      )}
+      <div className="flex gap-4 mt-3">
+        <button
+          className="text-sm underline"
+          disabled={!onChange || busy}
+          onClick={onChange}
+        >
+          Change order
+        </button>
+        <button
+          className="text-sm underline"
+          disabled={!onCancel || busy}
+          onClick={onCancel}
+        >
+          Cancel review
+        </button>
+      </div>
+    </section>
+  );
+}
+export function TrackingTimeline({ order, onCancel, reconnecting }) {
+  if (!order?.id || !order.placedAt) return null;
+  return (
+    <section className="surface p-5">
+      <h3 className="font-semibold">Order {order.id}</h3>
+      <p className="text-sm mt-1">{order.status}</p>
+      {reconnecting && (
+        <p role="status" className="text-xs mt-2">
+          Reconnecting to live updates…
+        </p>
+      )}
+      <ol className="mt-4 space-y-4">
+        {order.events.map((e, n) => (
+          <li className="flex gap-3" key={`${e.status}-${n}`}>
+            <span className="step-dot">
+              <Check size={13} />
+            </span>
+            <div>
+              <p className="text-sm font-medium">{e.label}</p>
+              <p className="text-xs text-muted-foreground">{e.time}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {order.canCancel && (
+        <Button
+          variant="outline"
+          className="mt-4"
+          disabled={!onCancel}
+          onClick={() => onCancel(order.id)}
+        >
+          Cancel order
+        </Button>
+      )}
+    </section>
+  );
+}
