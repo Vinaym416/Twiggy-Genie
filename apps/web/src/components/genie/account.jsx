@@ -412,6 +412,15 @@ export function SettingsPage() {
         <p className="page-subtitle">
           A few details to help Genie find your kind of food.
         </p>
+        {data.auth?.user?.email && (
+          <div className="surface flex items-center gap-3 p-4 mb-5">
+            <span className="profile-avatar shrink-0" aria-hidden="true">{data.auth.user.email.charAt(0).toUpperCase()}</span>
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">Signed in as</p>
+              <p className="text-sm font-medium break-all">{data.auth.user.email}</p>
+            </div>
+          </div>
+        )}
         <ProfileEditor
           profile={data.profile}
           onSave={data.actions.saveProfile}

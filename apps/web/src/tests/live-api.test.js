@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {API_URL,readEvents,profileBody,orderView,request} from '../lib/api';
+import {API_URL,readEvents,profileBody,isApproximateCityCenter,orderView,request} from '../lib/api';
 function chunks(text) {
   const bytes = new TextEncoder().encode(text);
   return new Response(new ReadableStream({start(controller){
@@ -31,6 +31,10 @@ describe('live API contracts',()=>{
   it('sends only accepted profile fields and resolves approximate coordinates',()=>{
     expect(profileBody({city:'Pune',diet:'veg',address:'Demo',budget:300,allergens:[],name:'ignored',approximateCityCenter:true}))
       .toEqual({city:'Pune',diet:'veg',address:'Demo',budget:300,allergens:[],lat:18.5204,lng:73.8567});
+  });
+  it('shows canonical city-center coordinates as approximate after sign-in', () => {
+    expect(isApproximateCityCenter({city:'Pune',lat:18.5204,lng:73.8567})).toBe(true);
+    expect(isApproximateCityCenter({city:'Pune',lat:18.5205,lng:73.8567})).toBe(false);
   });
   it('does not present future tracking events as completed',()=>{
     const order=orderView({placed_at:'2026-12-24T00:00:00Z',timeline:[

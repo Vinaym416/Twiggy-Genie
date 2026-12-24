@@ -55,6 +55,10 @@ export async function readEvents(response, protocol, handle) {
 }
 
 const centers = { Bengaluru: [12.9716, 77.5946], Mumbai: [19.076, 72.8777], Delhi: [28.6139, 77.209], Hyderabad: [17.385, 78.4867], Chennai: [13.0827, 80.2707], Pune: [18.5204, 73.8567] };
+export function isApproximateCityCenter({city, lat, lng}) {
+  const center = centers[city];
+  return !!center && Math.abs(lat - center[0]) < 0.000001 && Math.abs(lng - center[1]) < 0.000001;
+}
 export function profileBody({ city, diet, address, budget, allergens, approximateCityCenter, latitude, longitude }) {
   const [lat, lng] = approximateCityCenter ? centers[city] : [latitude, longitude];
   return { city, diet, address, budget, allergens, lat, lng };

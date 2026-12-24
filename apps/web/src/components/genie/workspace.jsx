@@ -20,6 +20,8 @@ import {
   Circle,
   X,
   Mic,
+  Sun,
+  LogOut,
 } from "lucide-react";
 import {
   Sheet,
@@ -27,6 +29,12 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
 import { Brand, Button, GenieAvatar, StateNotice, ThemeSelection } from "./ui";
 import {
   LiveCart,
@@ -75,12 +83,9 @@ const prompts = [
 ];
 export function Sidebar({
   conversations = [],
-  profile,
   onNew,
   onSelect,
   current = "genie",
-  auth,
-  onLogout,
   onNavigate,
 }) {
   return (
@@ -117,15 +122,16 @@ export function Sidebar({
           Your orders
         </Link>
       </nav>
-      <div className="mt-9">
+      <div className="sidebar-history">
         <h2 className="eyebrow">RECENT CONVERSATIONS</h2>
+        <div className="sidebar-history-list">
         {conversations.length ? (
           conversations.map((c) => (
             <button
               key={c.id}
               className="nav-link w-full text-left"
               disabled={!onSelect}
-              onClick={() => onSelect(c.id)}
+              onClick={async () => { if (await onSelect(c.id) !== false) onNavigate?.(); }}
             >
               <MessageSquare size={15} />
               <span className="truncate">{c.title}</span>
@@ -138,6 +144,7 @@ export function Sidebar({
             Your conversations will live here.
           </p>
         )}
+        </div>
       </div>
       <div className="sidebar-bottom">
         <div className="genie-note">
@@ -157,69 +164,80 @@ export function Sidebar({
           <Settings2 size={17} />
           Preferences
         </Link>
-        <div className="border-t mt-4 pt-5 flex gap-3 items-center">
-          <span className="profile-avatar">
-            {profile?.name?.charAt(0) || "G"}
+        <div className="nav-link justify-between" aria-label="Appearance settings">
+          <span className="flex items-center gap-2">
+            <Sun size={17} />
+            Appearance
           </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold truncate">
-              {profile?.name || "Hello, food lover"}
-            </p>
-            <Link
-              to={auth?.status === "authenticated" ? "/settings" : "/login"}
-              className="text-[11px] text-muted-foreground"
-            >
-              {auth?.status === "authenticated"
-                ? "Manage your account"
-                : "Sign in to make it yours"}
-            </Link>
-            {auth?.status === "authenticated" && onLogout && (
-              <button
-                className="block text-xs underline mt-2"
-                onClick={onLogout}
-              >
-                Sign out
-              </button>
-            )}
-          </div>
-          <ChevronDown size={14} />
+          <ThemeSelection />
         </div>
       </div>
     </aside>
   );
 }
-export function AppFrame({ children, current, data }) {
+export function AccountMenu({ auth, onLogout, busy, compact = false }) {
+  const signedIn = auth?.status === "authenticated";
+  const accountEmail = auth?.user?.email;
+  if (!signedIn) {
+    return <Link to="/login" className={compact ? "text-xs" : "desktop-utility-account"}>Sign in</Link>;
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label="Account menu" className={compact ? "mobile-account-trigger" : "desktop-utility-account"}>
+          <span className="desktop-utility-avatar" aria-hidden="true">{(accountEmail?.charAt(0) || "G").toUpperCase()}</span>
+          {!compact && (
+            <span className="desktop-utility-account-copy">
+              <span>My account</span>
+              {accountEmail && <small title={accountEmail}>{accountEmail}</small>}
+            </span>
+          )}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="w-52 rounded-xl p-1.5">
+        <DropdownMenuItem disabled={!onLogout || busy} onSelect={() => onLogout?.()} className="cursor-pointer text-destructive focus:text-destructive">
+          <LogOut size={16} /> Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+export function AppFrame({ children, current = "genie", data }) {
   const [open, setOpen] = useState(false);
+  const logout = data?.onLogout || data?.actions?.logout;
+  const section = {
+    genie: { label: "Ask Genie", icon: Sparkles, subtitle: "Your personal food assistant" },
+    orders: { label: "Your orders", icon: ShoppingBag, subtitle: "Your food journey" },
+    settings: { label: "Preferences", icon: Settings2, subtitle: "Make Genie yours" },
+    connect: { label: "Connect", icon: ArrowUpRight, subtitle: "Genie, wherever you are" },
+  }[current] || { label: "Workspace", icon: Sparkles, subtitle: "Your personal food assistant" };
+  const SectionIcon = section.icon;
   return (
     <div className="app-frame">
       <div className="desktop-nav">
         <Sidebar
           current={current}
           {...data}
-          onLogout={data?.onLogout || data?.actions?.logout}
         />
       </div>
       <div className="page-main">
         <header className="desktop-utilities">
-          <span>Your personal food assistant</span>
-          <ThemeSelection />
+          <div className="desktop-utility-context">
+            <span className="desktop-utility-icon"><SectionIcon size={19} strokeWidth={1.8} aria-hidden="true" /></span>
+            <div className="min-w-0">
+              <span className="desktop-utility-title">{section.label}</span>
+              <span className="desktop-utility-label">{section.subtitle}</span>
+            </div>
+          </div>
+          <AccountMenu auth={data?.auth} onLogout={logout} busy={data?.busy} />
         </header>
         <div className="mobile-top">
           <button aria-label="Open navigation" onClick={() => setOpen(true)}>
             <Menu size={22} />
           </button>
           <Brand />
-          <div className="flex items-center gap-3">
-            <Link
-              to={
-                data?.auth?.status === "authenticated" ? "/settings" : "/login"
-              }
-              className="text-xs"
-            >
-              {data?.auth?.status === "authenticated" ? "Account" : "Sign in"}
-            </Link>
-            <ThemeSelection />
-          </div>
+          <AccountMenu auth={data?.auth} onLogout={logout} busy={data?.busy} compact />
         </div>
         {data?.authError && (
           <p className="notice mx-5 mt-3" role="alert">
@@ -229,7 +247,7 @@ export function AppFrame({ children, current, data }) {
         {children}
       </div>
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="left" className="p-0 w-[270px]">
+        <SheetContent side="left" className="p-0 w-[270px] h-dvh max-h-dvh overflow-hidden [&>button]:z-10">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
           <SheetDescription className="sr-only">
             Your conversations and account
@@ -237,8 +255,7 @@ export function AppFrame({ children, current, data }) {
           <Sidebar
             current={current}
             {...data}
-            onLogout={data?.onLogout || data?.actions?.logout}
-            onNavigate={() => setOpen(false)}
+              onNavigate={() => setOpen(false)}
           />
         </SheetContent>
       </Sheet>
@@ -420,6 +437,40 @@ export function Composer({
     </form>
   );
 }
+// Render the small Markdown subset used by food recommendations as React nodes.
+function MessageText({ text }) {
+  const lines = text.split('\n');
+  const inline = value => value.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map((part, i) =>
+    part.startsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> :
+    part.startsWith('\x60') ? <code key={i}>{part.slice(1, -1)}</code> : part);
+  const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const blocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes('|') && /^\s*\|?\s*:?-{3,}/.test(lines[i+1] || '')) {
+      const start = i;
+      const head = cells(lines[i]); const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].includes('|')) rows.push(cells(lines[i++]));
+      i--;
+      blocks.push(<div key={start} className="overflow-x-auto"><table className="text-left w-full text-xs border-collapse">
+        <thead><tr>{head.map((c,j) => <th key={j} className="border p-2">{inline(c)}</th>)}</tr></thead>
+        <tbody>{rows.map((row,j) => <tr key={j}>{row.map((c,k) => <td key={k} className="border p-2">{inline(c)}</td>)}</tr>)}</tbody>
+      </table></div>);
+    } else if (lines[i].trim()) {
+      blocks.push(<p key={i}>{inline(lines[i].replace(/^\s*[-*]\s+/, '• '))}</p>);
+    }
+  }
+  return <div className="whitespace-pre-wrap text-sm leading-7 space-y-1">{blocks}</div>;
+}
+function RecommendationCards({ dishes, onAdd, busy }) {
+  const [limit, setLimit] = useState(5);
+  return <>
+    <div className="grid sm:grid-cols-2 gap-3 mt-4">
+      {dishes.slice(0, limit).map(d => <DishCard key={d.id} dish={d} onAdd={onAdd} pending={busy} />)}
+    </div>
+    {dishes.length > limit && <Button variant="outline" className="mt-3" onClick={() => setLimit(n => n + 5)}>Show more dishes</Button>}
+  </>;
+}
 export function ConversationFeed({
   messages = [],
   onAdd,
@@ -438,25 +489,21 @@ export function ConversationFeed({
       aria-live="polite"
       className="conversation space-y-6"
     >
-      {messages.map((m) => (
+      {messages.filter(m => m.text?.trim() || m.dishes?.length || m.clarification || m.noMatch).map((m) => (
         <div
           key={m.id}
           className={m.role === "user" ? "user-message" : "assistant-message"}
         >
           {m.role !== "user" && <GenieAvatar />}
           <div className="min-w-0 flex-1">
-            <p className="whitespace-pre-wrap text-sm leading-7">{m.text}</p>
+            {m.text?.trim() && (m.role === "user" ? <p className="whitespace-pre-wrap text-sm leading-7">{m.text}</p> : <MessageText text={m.text} />)}
             {m.timestamp && (
               <time className="text-[10px] text-muted-foreground">
                 {m.timestamp}
               </time>
             )}
             {m.dishes?.length > 0 && (
-              <div className="grid sm:grid-cols-2 gap-3 mt-4">
-                {m.dishes.map((d) => (
-                  <DishCard key={d.id} dish={d} onAdd={onAdd} pending={busy} />
-                ))}
-              </div>
+              <RecommendationCards dishes={m.dishes} onAdd={onAdd} busy={busy} />
             )}
             {m.clarification && (
               <ClarificationCard
@@ -505,6 +552,7 @@ export function WorkspaceShell({ data = null }) {
     const sent = await actions.sendMessage(text);
     if (sent !== false) setDraft("");
   };
+  const cartQuantity = (cart?.items || []).reduce((sum, item) => sum + item.quantity, 0);
   const cartProps = {
     cart,
     state: online ? model.cartState : "offline",
@@ -522,6 +570,7 @@ export function WorkspaceShell({ data = null }) {
         profile,
         auth: model.auth,
         authError: model.authError,
+        busy,
         onLogout: actions.logout,
         onNew: () => {
           setDraft("");
@@ -542,11 +591,10 @@ export function WorkspaceShell({ data = null }) {
                 A good meal is just a conversation away.
               </p>
             </div>
-            <Link to="/settings" className="location">
-              <MapPin size={14} />
-              {profile?.city || "Choose your city"}
-              <ChevronDown size={13} />
-            </Link>
+            <span className="location">
+              <MapPin size={14} aria-hidden="true" />
+              {profile?.city || "City not set"}
+            </span>
           </header>
           <div className="chat-scroll">
             <div className="chat-inner">
@@ -668,7 +716,7 @@ export function WorkspaceShell({ data = null }) {
             />
             <p className="composer-footer">
               Made for your tastes. Always reviewed by you.
-              <span>No real payments. No real deliveries.</span>
+              {/* <span>No real payments. No real deliveries.</span> */}
             </p>
           </div>
         </main>
@@ -678,7 +726,7 @@ export function WorkspaceShell({ data = null }) {
       </div>
       <button className="mobile-cart-button" onClick={() => setCartOpen(true)}>
         <ShoppingBag size={18} />
-        <span>Your cart · {cart?.items?.length || 0} items</span>
+        <span>Your cart · {cartQuantity} {cartQuantity === 1 ? 'item' : 'items'}</span>
         <span className="ml-auto">
           {cart ? formatINR(cart.total) : "View cart"}
         </span>
@@ -707,10 +755,7 @@ function ShieldPreferences({ profile }) {
           ? `${profile.diet} · ${formatINR(profile.budget)} budget`
           : "Your preferences matter."}
       </span>
-      <Link to="/settings">
-        {profile ? "Edit preferences" : "Set your diet, allergies & budget"}
-        <ArrowUpRight size={12} />
-      </Link>
+
     </>
   );
 }

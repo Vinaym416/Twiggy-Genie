@@ -138,6 +138,10 @@ export function createChatRouter({ service, requireAuth } = {}) {
     }
   });
 
+  router.get('/api/chat/conversations', requireAuth, async (req, res) => {
+    res.status(200).json(await service.listConversations(req.auth.user.id));
+  });
+
   router.get('/api/chat/conversations/:id', requireAuth, async (req, res) => {
     const result = await service.getConversation(
       req.auth.user.id,

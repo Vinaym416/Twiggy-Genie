@@ -803,3 +803,35 @@ test('POST /api/chat order events expose the status timeline for placement, trac
   assert.ok(stored.cancelledAt);
   assert.equal(await prisma.order.count(), 1);
 });
+
+test('review existing cart uses one MCP preview and lists only owned conversations', async () => {
+  const user = await evalUser();
+  const other = await evalUser();
+  const added = await fetch(baseUrl + '/api/commerce/cart/items', {
+    method: 'POST', headers: { ...user.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dish_id: 'D0604', quantity: 1 }),
+  });
+  assert.equal(added.status, 200, await added.text());
+  const response = await postChat({ text: 'Preview my order' }, user.token);
+  assert.equal(response.status, 200);
+  const events = (await response.text()).trim().split('\n').map(JSON.parse);
+  const preview = events.find(event => event.type === 'preview')?.preview;
+  assert.ok(preview?.confirmation_id);
+  assert.deepEqual(events.filter(e => e.type === 'tool_start').map(e => e.tool), ['preview_order']);
+  const done = events.find(e => e.type === 'done');
+  assert.equal(done.outcome, 'preview_ready');
+  assert.equal(done.mode, 'rules');
+  assert.equal(await prisma.order.count(), 0);
+  const id = events.find(e => e.type === 'start').conversation_id;
+  const list = await fetch(baseUrl + '/api/chat/conversations', { headers: user.headers });
+  assert.equal(list.status, 200);
+  const body = await list.json();
+  assert.deepEqual(body.conversations.map(row => row.id), [id]);
+  assert.equal(body.conversations[0].title, 'Preview my order');
+  assert.equal(JSON.stringify(body).includes(preview.confirmation_id), false);
+  const foreign = await fetch(baseUrl + '/api/chat/conversations', { headers: other.headers });
+  assert.deepEqual((await foreign.json()).conversations, []);
+  const approve = await postChat({ conversation_id: id, text: 'yes', approval_id: preview.confirmation_id }, user.token);
+  assert.ok((await approve.text()).includes('order_placed'));
+  assert.equal(await prisma.order.count(), 1);
+});

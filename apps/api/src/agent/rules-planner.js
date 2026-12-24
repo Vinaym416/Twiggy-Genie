@@ -28,6 +28,9 @@ export function classifyIntent(text) {
   ) {
     return 'track';
   }
+  // Exact review requests refer to the existing cart, not a new catalogue search.
+  if (/^(?:please\s+)?(?:preview|review)\s+(?:(?:my|the|current)\s+)?(?:order|cart)[.!?\s]*$/i.test(value.trim()) ||
+      /^(?:please\s+)?(?:checkout|check out|show\s+(?:me\s+)?(?:my|the)\s+order\s+preview)[.!?\s]*$/i.test(value.trim())) return 'preview';
   if (isUsualRequest(value)) {
     return 'usual';
   }
@@ -128,7 +131,7 @@ export function formatCartResponse(payload, { action = 'updated' } = {}) {
   }
   const items = Array.isArray(payload.items) ? payload.items : [];
   if (items.length === 0) {
-    return `Your cart is now empty (version ${payload.version}). No order was placed.`;
+    return `Your cart is now empty. No order was placed.`;
   }
   const lines = items.map(
     (item) =>
@@ -138,7 +141,7 @@ export function formatCartResponse(payload, { action = 'updated' } = {}) {
     Array.isArray(payload.warnings) && payload.warnings.length > 0
       ? `\nWarnings: ${payload.warnings.map((w) => w.message).join('; ')}`
       : '';
-  return `Cart ${action} (version ${payload.version}):\n${lines.join('\n')}\nTotal: ₹${payload.total}, ETA: ${
+  return `Cart ${action}:\n${lines.join('\n')}\nTotal: ₹${payload.total}, ETA: ${
     payload.eta_minutes ?? 'unknown'
   } min.${warnings} No order was placed.`;
 }
@@ -164,9 +167,7 @@ export function formatPreviewResponse(payload) {
       : '';
   return `Order preview (not yet an order):\n${lines.join('\n')}\nTotal: ₹${
     payload.total
-  }, ETA: ${payload.eta_minutes ?? 'unknown'} min, stage: ${
-    payload.approval_stage
-  }, expires: ${payload.expires_at}.${warnings}${overBudget} Confirm explicitly if you want to proceed.`;
+  }, ETA: ${payload.eta_minutes ?? 'unknown'} min.${warnings}${overBudget} Confirm explicitly if you want to proceed.`;
 }
 
 export function formatReconfirmResponse(payload) {
@@ -505,6 +506,17 @@ export async function planRulesTurn({
         intent: intentForFormat,
       }),
       outcome: 'clarify',
+    };
+  }
+
+  if (intent === 'preview') {
+    const review = await call('preview_order', {});
+    return {
+      assistantText: formatPreviewResponse(review.payload),
+      outcome: review.ok ? 'preview_ready' : 'safe_fallback',
+      preview: review.ok ? review.payload : null,
+      events,
+      records,
     };
   }
 

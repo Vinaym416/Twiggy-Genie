@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { GenieContext } from "./genie-context";
-import { request, readEvents, basket, orderView, profileBody } from "../lib/api";
+import { request, readEvents, basket, orderView, profileBody, isApproximateCityCenter } from "../lib/api";
 
 export function LiveGenieProvider({ children }) {
   const [session, setSession] = useState(null);
@@ -17,7 +17,7 @@ export function LiveGenieProvider({ children }) {
       const result = await request("/auth/" + path, {
         body: { ...credentials, ...(preferences && { profile: profileBody(preferences) }) },
       });
-      setSession({ ...result, email: credentials.email });
+      setSession({ ...result, email: credentials.email.trim().toLowerCase() });
       return true;
     } catch (e) {
       setAuthError(e.message);
@@ -116,6 +116,12 @@ function SignedIn({ session, end, children }) {
     const controller = new AbortController();
     lifetime.current = controller;
     refreshCart().catch(() => {});
+    call("/chat/conversations").then((data) => {
+      if (!controller.signal.aborted) setConversations(rows => {
+        const known = new Set(rows.map(row => row.id));
+        return [...rows, ...data.conversations.filter(row => !known.has(row.id))].slice(0, 20);
+      });
+    }).catch(() => {});
     refreshOrders()
       .then((rows) =>
         setOrder(rows.find((o) => !["DELIVERED", "CANCELLED"].includes(o.status)) || null),
@@ -180,12 +186,21 @@ function SignedIn({ session, end, children }) {
     });
     let placed,
       done = false;
+    let candidates = new Map();
+    let finalText = '';
+    let noMatch = false;
+    let clarification = false;
+    let reviewed = false;
+    let invalidatedPreview = '';
     await readEvents(response, "ndjson", (e) => {
       switch (e.type) {
         case "start":
           conversation.current = e.conversation_id;
-          if (!previous)
-            setConversations((rows) => [{ id: e.conversation_id, title: text }, ...rows]);
+          setConversations((rows) => {
+            const existing = rows.find(row => row.id === e.conversation_id);
+            return [existing || { id: e.conversation_id, title: text.slice(0, 100) },
+              ...rows.filter(row => row.id !== e.conversation_id)].slice(0, 20);
+          });
           break;
         case "tool_start":
           setTools((rows) => [
@@ -209,17 +224,29 @@ function SignedIn({ session, end, children }) {
                 : r,
             ),
           );
-          if (e.dishes?.length) addMessage({ role: "assistant", dishes: e.dishes });
-          if (e.summary?.reason === "NO_MATCHES") addMessage({ role: "assistant", noMatch: {} });
+          if (e.dishes?.length) {
+            for (const dish of e.dishes) candidates.set(dish.id, dish);
+          }
+          if (e.summary?.reason === "NO_MATCHES") noMatch = true;
           break;
         case "clarify":
-          addMessage({ role: "assistant", clarification: { question: e.question } });
+          finalText = e.question || '';
+          clarification = true;
           break;
         case "warning":
+          if (e.code === "PENDING_CONFIRMATION_INVALIDATED") {
+            invalidatedPreview = e.message || "";
+          } else if (e.code === "MODEL_FALLBACK") {
+            addMessage({ role: "assistant", text: "AI is temporarily unavailable. Using verified catalogue results instead." });
+          } else if (e.message && e.code !== "CONTROLLER_PREVIEW") {
+            addMessage({ role: "assistant", text: e.message });
+          }
+          break;
         case "message_delta":
-          addMessage({ role: "assistant", text: e.text || e.message });
+          finalText += e.text || e.message || '';
           break;
         case "preview":
+          reviewed = true;
           showPreview(e.preview);
           break;
         case "cart":
@@ -238,6 +265,17 @@ function SignedIn({ session, end, children }) {
     });
     if (!done)
       throw new Error("The response was interrupted. Check your cart and orders before retrying.");
+    const all = [...candidates.values()];
+    const lower = finalText.toLowerCase();
+    const referencedIds = new Set((finalText.match(/\bD\d{4}\b/gi) || []).map(id => id.toUpperCase()));
+    const named = referencedIds.size
+      ? all.filter(d => referencedIds.has(d.id.toUpperCase()))
+      : all.filter(d => lower.includes(d.name.toLowerCase()));
+    // On checkout, show the actual preview rather than unrelated search results.
+    const dishes = placed || reviewed ? [] : (named.length ? named : all);
+    if (invalidatedPreview && !reviewed) addMessage({ role: 'assistant', text: invalidatedPreview });
+    if (finalText.trim() || dishes.length || noMatch || clarification)
+      addMessage({ role: "assistant", text: finalText, dishes, ...(noMatch && !dishes.length && { noMatch: {} }) });
     if (placed) {
       setOrder(orderView(await call("/commerce/orders/" + placed)));
       await refreshOrders();
@@ -307,7 +345,11 @@ function SignedIn({ session, end, children }) {
       run(async () => {
         const data = await call("/chat/conversations/" + id);
         conversation.current = id;
-        setMessages(data.messages.map((m) => ({ ...m, text: m.text ?? m.content })));
+        setMessages(data.messages.map((m) => ({
+          ...m,
+          text: m.text ?? m.content,
+          timestamp: m.created_at ? new Date(m.created_at).toLocaleString() : m.timestamp,
+        })));
         setTools([]);
         setPreview(null);
       }),
@@ -333,7 +375,7 @@ function SignedIn({ session, end, children }) {
           ...profile,
           latitude: profile.lat,
           longitude: profile.lng,
-          approximateCityCenter: false,
+          approximateCityCenter: isApproximateCityCenter(profile),
         },
         auth: { status: "authenticated", user: { email: session.email } },
         busy,

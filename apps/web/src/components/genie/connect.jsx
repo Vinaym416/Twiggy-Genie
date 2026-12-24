@@ -225,7 +225,7 @@ export function ConnectPage() {
   const data = useGenie();
   const [notice,setNotice]=useState("");
   return (
-    <AppFrame data={data}>
+    <AppFrame current="connect" data={data}>
       <main className="standard-page">
         <span className="eyebrow">TAKE GENIE WITH YOU</span>
         <h1>Meet your assistant, anywhere.</h1>

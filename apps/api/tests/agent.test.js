@@ -766,6 +766,7 @@ test('model cannot add invented dish ids and real cart/preview flow holds confir
   assert.equal(typeof result.preview.confirmation_id, 'string');
   assert.equal(result.preview.confirmation_id.length > 0, true);
   assert.equal(result.usage.tool_calls, 3);
+  assert.equal(result.usage.model_calls, 2, "controller must preview without third model call");
 
   const storedConversation = await prisma.conversation.findUnique({
     where: { id: result.conversation_id },

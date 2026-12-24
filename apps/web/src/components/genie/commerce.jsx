@@ -49,7 +49,7 @@ export function DishCard({ dish, onAdd, onAsk, pending = false }) {
             {dish.rating}
           </span>
         </div>
-        <p className="text-xs">{dish.cuisine} {dish.spice_level != null && ("? Spice " + dish.spice_level + "/5")}</p>
+        <p className="text-xs">{dish.cuisine} {dish.spice_level != null && ("• Spice " + dish.spice_level + "/5")}</p>
         {dish.allergens?.length > 0 && (
           <p className="text-xs mb-3">Allergens: {dish.allergens.join(", ")}</p>
         )}
@@ -164,7 +164,7 @@ export function LiveCart({
           <ShoppingBag size={19} />
           Your cart
         </h2>
-        <span className="count">{items.length}</span>
+        <span className="count">{items.reduce((sum, item) => sum + item.quantity, 0)}</span>
       </div>
       <p className="text-xs text-muted-foreground mt-2">
         A little closer to something delicious.
@@ -261,7 +261,7 @@ export function LiveCart({
         )}
         <Button
           className="w-full mt-5"
-          disabled={!items.length || cart?.checkout_eligible === false || !onReview || busy || state === "offline"}
+          disabled={!items.length || cart?.checkout_eligible === false || !onReview || busy || state === "offline" || state === "loading" || state === "error"}
           onClick={onReview}
         >
           Review order
