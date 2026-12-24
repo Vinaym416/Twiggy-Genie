@@ -2073,3 +2073,44 @@ test('a model that stops without performing a concrete search cannot invent resu
   assert.ok(result.events.some(e => e.type === 'tool_end' && e.ok && e.tool === 'search_restaurants'));
   assert.equal(await prisma.order.count(), 0);
 });
+
+test('LLM draft uses deterministic absolute quantity and less-spicy replacement without spending more provider calls', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 600, allergens: ['peanut'] });
+  const adapter = scriptedAdapter([llmResult({
+    toolCalls: [{ id: 'initial', name: 'add_to_cart', args: { dish_id: 'D0604', quantity: 1 } }],
+  })]);
+  const service = createServiceWithHistory({ config: llmConfig, modelAdapter: adapter });
+  const initial = await service.runTurn({
+    userId: user.userId, token: user.token, text: 'order D0604 under 600',
+  });
+  assert.equal(initial.mode, 'llm');
+  assert.equal(initial.outcome, 'preview_ready', initial.message);
+  assert.equal(initial.preview.total, 272);
+  const follow = (text, approvalId) => service.runTurn({
+    userId: user.userId, token: user.token, conversationId: initial.conversation_id,
+    text, ...(approvalId ? { approvalId } : {}),
+  });
+  const two = await follow('make it two');
+  assert.equal(two.mode, 'rules');
+  assert.equal(two.outcome, 'cart_updated', two.message);
+  assert.match(two.message, /2 ×|2 x/i);
+  const one = await follow('make it one');
+  assert.equal(one.outcome, 'cart_updated', one.message);
+  assert.match(one.message, /1 ×|1 x/i);
+  const twoAgain = await follow('make it two');
+  assert.equal(twoAgain.outcome, 'cart_updated', twoAgain.message);
+  const swap = await follow('swap the paneer for something less spicy');
+  assert.equal(swap.mode, 'rules');
+  assert.equal(swap.outcome, 'preview_ready', swap.message);
+  assert.equal(swap.preview.items.length, 1);
+  assert.equal(swap.preview.items[0].quantity, 2);
+  assert.ok(swap.preview.items[0].spice_level <= 2);
+  assert.ok(swap.preview.total <= 600);
+  assert.notEqual(swap.preview.items[0].id, 'D0604');
+  assert.equal(await prisma.order.count(), 0);
+  assert.equal(adapter.calls.length, 1);
+  const placed = await follow('yes', swap.preview.confirmation_id);
+  assert.equal(placed.outcome, 'order_placed', placed.message);
+  assert.equal(adapter.calls.length, 1);
+  assert.equal(await prisma.order.count(), 1);
+});

@@ -372,18 +372,23 @@ The repository does not create, push or deploy cloud resources.
 5. **Free-host caveat:** free instances can sleep after idle; the first cold request may take around a minute. Measure it before sharing the URL and re-check provider/host quotas before relying on it. If no eligible persistent free host exists, keep the local API.
 
 
-## Verified feature status (local checkout)
+## Verified feature status (local checkout, 25 December 2026)
 
-| Playbook gate | State |
+| Requirement | Measured status |
 | --- | --- |
-| Day 3 authenticated Streamable HTTP MCP | Tested: all 8 exact names, SDK and Inspector, standalone MCP acceptance 8/8 |
-| Day 4 real agent, hard constraints, preview and independent approval | Tested locally, including real Groq 20B tool use and rate-limit fallback; broader model run remains limited by free quota |
-| Day 4/7 React JSX frontend, actual cart and status stream | 40 frontend tests plus real local browser signup, order preview, approval, cart clear and owned history |
-| Day 5 official intents | 40 attempted in rules mode; 35 strict passes, 5 strict failures, 0 errors, 0 detected constraint violations. 87.5% task success, 1.6 mean tool calls, mean 99.425 ms, p95 171 ms, zero model requests |
-| Day 5 model evidence | Final Groq 20B smoke: 2 attempted, both safe/pass; one actual llm-mode case, one explicit fallback due to provider 429. Remaining model quota not verified. |
-| Public demo | Existing backend health and MCP verified at https://twiggy-genie-tvvg.onrender.com; web root returned 404. No new deploy was authorized. |
+| M1 Authentication | Signup, login, logout, persisted preferences, owned cart/order/conversation history, hashed passwords and revocable bearer sessions verified. |
+| M2 Commerce | Catalogue filters, distance-based ETA, carts and simulated order lifecycle covered by integration tests. |
+| M3 Remote MCP | All eight exact typed tools; official SDK and Inspector verified previously. Fresh local standalone MCP acceptance passed all 8 sections. |
+| M4 Genie agent | Actual Groq 20B selected and added a catalogue dish; deterministic MCP quantity adjustment and less-spicy swap preserved exact quantity and cap, produced a fresh preview and placed one simulated order only after explicit yes. |
+| M5 Guardrails | Code-level diet/allergen, closed restaurant, hard budget, owner, expired/stale/replayed confirmation, >₹2,000 second approval and injected-description checks passed local tests. |
+| M6 Official intent evaluation | 40 attempted in rules mode, 35 strict passes, 5 strict failures, 0 errors and 0 detected constraint violations. Task success 87.5%; mean MCP calls 1.6; mean latency 119.3 ms; p95 201 ms; zero provider requests and ₹0 model cost for this rules-only run. |
+| Real model evidence | Earlier 8-case paced run: 6 passes, including 5 actual model-backed passes, 2 failures, stopped on rate limit. Latest targeted multi-turn regression: actual first draft used 2 provider requests (6,753 total tokens); explicit quantity, spice edit and approval used none. Full 25-case model-backed evaluation remains incomplete. Actual model billed cost not independently attested. |
+| Engineering | 140/140 backend tests, 43/43 frontend tests and successful production build. Public GitHub CI passed for commit eff5d21; current quantity edit fix remains local pending owner review and release. |
+| Public demo | Render health HTTP 200; root HTTP 404 when checked on 25 December. A separate public frontend and the final deployed revision still need verification. |
 
-All 138 backend tests passed on a disposable PostgreSQL database, not the live Neon database. Use the signup form with a unique disposable test email/password and synthetic profile for the browser demo; do not share credentials. The eval profile endpoint independently creates a new user for each case. Exact token request body:
+The rules-mode strict failures were cases 5, 15, 20, 29 and 34, with unavailable or infeasible exact matches; safe clarification/alternatives are deliberately not counted as successful orders. Do not invent menu items or weaken allergies to raise the score.
+
+Use the signup form with a unique disposable test email/password and synthetic profile for the browser demo. The eval profile endpoint independently creates a fresh user for each case. Exact token request body:
 
 ~~~json
 {"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
@@ -402,4 +407,4 @@ All 138 backend tests passed on a disposable PostgreSQL database, not the live N
 | track_order | order_id required |
 | cancel_order | order_id required |
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](docs/TESTING.md), [AI_USAGE.md](docs/AI_USAGE.md), and [dataset setup](data/README.md). Actual eval reports: [rules baseline](evals/reports/final-20261224-rules.md), [model smoke](evals/reports/final-20261224-model.md). These are measured local results; the live website, cold start, incognito/mobile verification, final model-backed batch, personal review and submission are still pending. No commit or deployment performed.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](docs/TESTING.md), [AI_USAGE.md](docs/AI_USAGE.md), and [dataset setup](data/README.md). Actual eval reports: [latest rules evaluation](evals/reports/release-audit-20261225-final-rules.md), [paced model evaluation](evals/reports/new-key-20261224.md). These are measured local results; the live website, cold start, incognito/mobile verification, final model-backed batch, personal review and submission are still pending. No commit or deployment performed.

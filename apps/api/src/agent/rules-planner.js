@@ -424,6 +424,7 @@ export async function planRulesTurn({
   intent,
   userText,
   knownOrderIds,
+  explicitQuantity = false,
 }) {
   const events = [];
   const records = [];
@@ -580,7 +581,8 @@ export async function planRulesTurn({
         records,
       };
     }
-    const quantity = constraints.quantity > 1 ? constraints.quantity : null;
+    const quantity = explicitQuantity && Number.isInteger(constraints.quantity) &&
+      constraints.quantity >= 1 && constraints.quantity <= 50 ? constraints.quantity : null;
     if (quantity == null) {
       return {
         assistantText:

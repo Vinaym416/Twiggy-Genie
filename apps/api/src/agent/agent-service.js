@@ -931,10 +931,17 @@ export function createAgentService({
     const extraction = extractConstraints(text);
     const intent = classifyIntent(text);
     const approval = isExplicitApproval(text);
+    // Explicit absolute quantities and relative spice swaps are cart operations,
+    // not model guesses. Keep the natural-language model for open-ended plans.
+    const deterministicCartEdit =
+      (intent === 'quantity_adjust' && extraction.explicitQuantity) ||
+      (intent === 'cart_edit' && /\b(?:swap|replace)\b/i.test(text) &&
+        extraction.constraints.maxSpice != null);
     const deterministicPrecheck =
       approval ||
       intent === 'usual' ||
       intent === 'preview' ||
+      deterministicCartEdit ||
       extraction.unknownAllergens.length > 0 ||
       extraction.contradictions.includes('SPICE_RANGE_EMPTY');
 
@@ -1739,6 +1746,7 @@ export function createAgentService({
         query: extraction.query,
         intent,
         userText: text,
+        explicitQuantity: extraction.explicitQuantity,
       };
 
       if (intent === 'usual') {
@@ -1769,6 +1777,7 @@ export function createAgentService({
       const needsDeterministicRules =
         config.MODEL_MODE !== 'llm' ||
         intent === 'preview' ||
+        deterministicCartEdit ||
         (intent === 'quantity_adjust' && !state.lastCartVersion) ||
         (intent === 'search' &&
           !extraction.hasConstraint &&
