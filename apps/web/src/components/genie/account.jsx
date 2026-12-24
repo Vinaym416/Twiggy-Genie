@@ -15,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Brand, Button, Field, StateNotice, ThemeSelection } from "./ui";
+import { Brand, Button, Field, StateNotice } from "./ui";
 import { AppFrame } from "./workspace";
 import { useGenie } from "@/hooks/use-genie";
 import { formatINR, TrackingTimeline } from "./commerce";
@@ -332,7 +332,7 @@ export function AuthPage({ signup = false }) {
           </p>
           <div className="mt-10 flex gap-2 text-sm">
             <ShieldCheck size={18} />
-            Always your choice. Always simulated.
+            Your preferences. Your approval. Every step is yours.
           </div>
         </div>
         <p className="text-xs">
@@ -344,7 +344,6 @@ export function AuthPage({ signup = false }) {
           <Link to="/" className="text-xs text-muted-foreground">
             ← Back to home
           </Link>
-          <ThemeSelection />
         </header>
         <main className="auth-form">
           <h2 className="text-3xl font-semibold tracking-tight">
@@ -381,9 +380,6 @@ export function AuthPage({ signup = false }) {
             >
               {signup ? "Sign in" : "Create an account"}
             </Link>
-          </p>
-          <p className="text-xs text-muted-foreground text-center mt-8">
-            All orders are simulated
           </p>
         </main>
       </div>
@@ -486,8 +482,7 @@ export function OrderHistory({
           </span>
           <h2 className="text-lg font-semibold">Your food story starts here</h2>
           <p className="text-sm text-muted-foreground mt-3 max-w-xs">
-            Server-confirmed simulated orders will appear here. Nothing has been
-            placed yet.
+            Your order history will appear here after your first order.
           </p>
           <Link to="/genie" className="btn btn-primary mt-6">
             Ask Genie
@@ -506,7 +501,7 @@ export function OrdersPage() {
         <span className="eyebrow">YOUR TABLE, YOUR HISTORY</span>
         <h1>Your orders</h1>
         <p className="page-subtitle">
-          Your past picks, all in one place. All orders are simulated.
+          Your past orders, all in one place.
         </p>
         <OrderHistory
           orders={data.orders}

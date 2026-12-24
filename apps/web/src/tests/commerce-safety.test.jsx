@@ -1,0 +1,19 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { afterEach } from 'vitest';
+import { CheckoutPreview, TrackingTimeline, LiveCart } from '../components/genie/commerce';
+import { serverSlug, shellQuote } from '../components/genie/connect';
+afterEach(cleanup);
+const base = { approvalId: 'server-approved-snapshot', stage: 'PREVIEW', total: 2200, items: [], address: 'Supplied address', eta: '30 min', expiresAt: '2099-01-01T00:00:00Z' };
+describe('server-owned checkout', () => {
+ it('binds first explicit approval to displayed ID, not placement', () => { const fn = vi.fn(); render(<CheckoutPreview preview={base} onApprove={fn} now={0}/>); fireEvent.click(screen.getByRole('button', {name:'Approve order', exact:true})); expect(fn).toHaveBeenCalledWith({approvalId:base.approvalId,text:'Approve order',stage:'PREVIEW'}); expect(screen.queryByRole('button',{name:'Confirm again',exact:true})).toBeNull(); });
+ it('requires a separate server stage for second approval above 2000', () => { const fn = vi.fn(); render(<CheckoutPreview preview={{...base, stage:'RECONFIRM_REQUIRED'}} onApprove={fn} now={0}/>); expect(fn).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole('button',{name:'Confirm again',exact:true})); expect(fn).toHaveBeenCalledWith({approvalId:base.approvalId,text:'Confirm again',stage:'RECONFIRM_REQUIRED'}); });
+ it('expired snapshot cannot approve', () => { render(<CheckoutPreview preview={{...base,expiresAt:'2020-01-01T00:00:00Z'}} now={Date.parse('2026-01-01')}/>); expect(screen.queryByRole('button',{name:'Approve order',exact:true})).toBeNull(); expect(screen.getByRole('alert')).toHaveTextContent('no longer current'); });
+ it('stale snapshot cannot approve', () => { render(<CheckoutPreview preview={{...base,stale:true}} now={0}/>); expect(screen.queryByRole('button',{name:'Approve order',exact:true})).toBeNull(); });
+ it('tracking does not fabricate placement from reconfirmation', () => { const {container} = render(<TrackingTimeline order={{status:'RECONFIRM_REQUIRED'}}/>); expect(container).toBeEmptyDOMElement(); });
+ it('uses passed cart total rather than client calculation', () => { render(<LiveCart cart={{items:[{id:'item',name:'Supplied dish',restaurant:'Supplied restaurant',quantity:2,lineTotal:100}], total:147,eta:'20 min'}}/>); expect(screen.getByText('₹147.00')).toBeVisible(); });
+});
+describe('safe connection command', () => {
+ it('escapes embedded quotes', () => { expect(shellQuote("https://example.com/'bad")).toBe("'https://example.com/'\\''bad'"); });
+ it('avoids reserved server names', () => { expect(serverSlug('Workspace')).toBe('workspace-app'); expect(serverSlug('Tŵiggy Génie')).toBe('twiggy-genie'); });
+});

@@ -1,0 +1,65 @@
+// EDIT HERE: your Node Express API base, e.g. https://your-domain.com/api.
+
+export const API_URL = '';
+export const ENDPOINTS = {
+  login: '/login',
+  register: '/register',
+  session: '/session',
+  logout: '/logout',
+  profile: '/profile',
+  recommend: '/recommend',
+};
+
+// Cookie sessions are owned by Node. Never store credentials/tokens in browser storage.
+export class ApiError extends Error {
+  constructor(message, status = 0) { super(message); this.name = 'ApiError'; this.status = status; }
+}
+export function createAccountApi(baseUrl = API_URL, endpoints = ENDPOINTS, fetcher = (...args) => fetch(...args)) {
+  const base = baseUrl.trim().replace(/\/+$/, '');
+  async function request(endpoint, { method = 'GET', body, signal } = {}) {
+    if (!base) throw new ApiError('Account service is not connected. Set API_URL in the shared api.js to connect your Node service.');
+    let response;
+    try {
+      response = await fetcher(`${base}/${endpoint.replace(/^\/+/, '')}`, {
+        method, credentials: 'include', cache: 'no-store', signal,
+        headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      throw new ApiError('Could not reach your account service. Check your connection and try again.');
+    }
+    if (!response.ok) {
+      // Do not expose server diagnostics or echo submitted credentials.
+      const message = response.status === 401 ? 'Your session has expired or your sign-in details were not accepted.'
+        : response.status === 409 ? 'An account with this email already exists. Please sign in.'
+          : response.status === 400 || response.status === 422 ? 'Please check your details and try again.'
+            : response.status === 429 ? 'Too many attempts. Please try again later.'
+              : 'Your account service could not complete this request. Please try again.';
+      throw new ApiError(message, response.status);
+    }
+    if (response.status === 204) return null;
+    try { return await response.json(); }
+    catch { throw new ApiError('Your account service returned an unexpected response. Check the response mapping in api.js.'); }
+  }
+  // EDIT HERE if your API returns different fields (for example data.user).
+  const readSession = payload => {
+    const user = payload?.user;
+    return user && typeof user === 'object' && (typeof user.id === 'string' || typeof user.id === 'number')
+      ? { user, profile: payload.profile ?? null, needsProfile: payload.needsProfile === true }
+      : { user: null, profile: null, needsProfile: false };
+  };
+  return {
+    configured: Boolean(base),
+    async session(signal) {
+      try { return readSession(await request(endpoints.session, { signal })); }
+      catch (error) { if (error.status === 401) return readSession(null); throw error; }
+    },
+    // A successful POST is not proof of an active session: always verify with Node.
+    async login(details) { await request(endpoints.login, { method: 'POST', body: details }); return this.session(); },
+    async register(details) { await request(endpoints.register, { method: 'POST', body: details }); return this.session(); },
+    logout: () => request(endpoints.logout, { method: 'POST' }),
+    async saveProfile(profile) { await request(endpoints.profile, { method: 'PATCH', body: profile }); return this.session(); },
+  };
+}
+export const accountApi = createAccountApi();

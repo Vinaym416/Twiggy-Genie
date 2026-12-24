@@ -19,7 +19,7 @@ export function serverSlug(name) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
       .slice(0, 63)
-      .replace(/-$/g, "") || "lovable-app";
+      .replace(/-$/g, "") || "twiggy-genie";
   return [
     "workspace",
     "computer-use",

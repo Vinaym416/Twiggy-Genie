@@ -266,9 +266,6 @@ export function LiveCart({
           Review order
           <ArrowRight size={16} />
         </Button>
-        <p className="text-[10px] text-center text-muted-foreground mt-3">
-          All orders are simulated
-        </p>
       </div>
     </div>
   );
@@ -295,9 +292,6 @@ export function CheckoutPreview({
         </h3>
         <ShieldCheck size={20} />
       </div>
-      <p className="text-xs text-muted-foreground mt-2">
-        All orders are simulated
-      </p>
       {preview.items.map((i) => (
         <div key={i.id} className="flex justify-between text-sm border-b py-3">
           <span>

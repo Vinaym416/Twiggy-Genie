@@ -5,7 +5,6 @@ import {
   Leaf,
   Sun,
   Moon,
-  Monitor,
 } from "lucide-react";
 import { useTheme } from "@/hooks/use-theme";
 import {
@@ -93,7 +92,7 @@ export function Field({ label, children, hint }) {
 
 export function ThemeSelection() {
   const { theme, setTheme, ready } = useTheme();
-  const Icon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const Icon = theme === "dark" ? Moon : Sun;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -118,7 +117,6 @@ export function ThemeSelection() {
           {[
             ["light", Sun, "Light"],
             ["dark", Moon, "Dark"],
-            ["system", Monitor, "System"],
           ].map(([value, OptionIcon, label]) => (
             <DropdownMenuRadioItem
               key={value}

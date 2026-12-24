@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Utensils,
 } from "lucide-react";
-import { Brand, ThemeSelection } from "./ui";
+import { Brand } from "./ui";
 import { useGenie } from "@/hooks/use-genie";
 export function WelcomePage() {
   const { auth } = useGenie();
@@ -18,12 +18,11 @@ export function WelcomePage() {
         <Link to="/" aria-label="Twiggy Genie home">
           <Brand />
         </Link>
-        <div className="flex items-center gap-3">
+        <div>
           <Link to={signedIn ? "/genie" : "/login"} className="welcome-signin">
             {signedIn ? "Open Genie" : "Sign in"}
             <ArrowRight size={15} />
           </Link>
-          <ThemeSelection />
         </div>
       </header>
       <main>
@@ -52,14 +51,14 @@ export function WelcomePage() {
             </Link>
             <span className="welcome-assurance">
               <ShieldCheck size={14} />
-              Your preferences. Your approval. Always simulated.
+              Your preferences. Your approval. Every step is yours.
             </span>
           </div>
           <div
-            className="welcome-demo"
+            className="welcome-visual"
             aria-label="An illustration of how Genie helps"
           >
-            <div className="demo-heading">
+            <div className="visual-heading">
               <span className="brand-mark">
                 <Leaf size={20} />
               </span>
@@ -67,14 +66,14 @@ export function WelcomePage() {
                 <strong>A little food magic</strong>
                 <p>Made for your kind of day</p>
               </div>
-              <span className="demo-dot" />
+              <span className="visual-dot" />
             </div>
-            <div className="demo-question">
+            <div className="visual-question">
               Something warm, vegetarian,
               <br />
               and easy on the budget.
             </div>
-            <div className="demo-answer">
+            <div className="visual-answer">
               <span className="prompt-icon">
                 <Utensils size={19} />
               </span>
@@ -89,15 +88,15 @@ export function WelcomePage() {
                 <span className="tag">Your budget</span>
               </div>
             </div>
-            <div className="demo-input">
+            <div className="visual-input">
               <MessageCircle size={17} />
               <span>What sounds good today?</span>
               <span className="send-button">
                 <ArrowRight size={16} />
               </span>
             </div>
-            <p className="demo-caption">
-              Illustration only · not a live conversation
+            <p className="visual-caption">
+              A little inspiration for your next meal.
             </p>
           </div>
         </section>
@@ -116,7 +115,7 @@ export function WelcomePage() {
             [
               ShieldCheck,
               "Stay in control",
-              "Review every simulated order. Nothing happens without your approval.",
+              "Review every order. Nothing happens without your approval.",
             ],
           ].map(([Icon, title, text]) => (
             <article key={title}>
@@ -135,7 +134,6 @@ export function WelcomePage() {
       </main>
       <footer className="welcome-footer">
         <span>Good food. Just ask.</span>
-        <span>All orders are simulated.</span>
       </footer>
     </div>
   );

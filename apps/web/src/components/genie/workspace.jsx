@@ -46,7 +46,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CITIES, DIETS, ALLERGENS } from "./account";
-import food from "@/assets/twiggy-food.asset.json";
+import foodImage from "@/assets/twiggy-food.png";
 const prompts = [
   {
     icon: Utensils,
@@ -498,7 +498,7 @@ export function WorkspaceShell({ data = null }) {
   const submit = async (text) => {
     if ((!connected && !model.recommendationEnabled) || !actions.sendMessage) {
       setNotice(
-        "This is a frontend preview. Connect your Node service to send messages and get real recommendations.",
+        "Your assistant service is not connected. Connect your service to start a conversation.",
       );
       return;
     }
@@ -556,10 +556,7 @@ export function WorkspaceShell({ data = null }) {
                   ? "Connected to your service"
                   : model.recommendationEnabled
                     ? "AI FOOD IDEAS · COMMERCE NOT CONNECTED"
-                    : "FRONTEND PREVIEW"}
-                <span className="text-muted-foreground">
-                  · All orders are simulated
-                </span>
+                    : "SERVICE NOT CONNECTED"}
               </div>
               <StateNotice
                 state={online ? status : "offline"}
@@ -602,7 +599,7 @@ export function WorkspaceShell({ data = null }) {
                     </p>
                     <div className="food-visual">
                       <img
-                        src={food.url}
+                        src={foodImage}
                         alt="An editorial spread of Indian food, for inspiration only"
                         fetchPriority="high"
                       />
@@ -822,7 +819,7 @@ export function RecommendationPreferences({ profile, onApply, busy }) {
         </label>
         <p className="text-xs text-muted-foreground leading-5">
           These preferences apply to this chat session only. City, diet,
-          allergens, budget and recent chat messages are sent to AI Gateway for
+          allergens, budget and recent chat messages are sent to the AI service for
           suggestions. No address, email or password is sent. Ideas are not
           verified allergy-safe menu items.
         </p>
