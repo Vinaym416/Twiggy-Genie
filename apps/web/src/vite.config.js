@@ -1,27 +1,9 @@
-import { fileURLToPath } from "node:url";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-import tailwindcss from "@tailwindcss/vite";
-import viteReact from "@vitejs/plugin-react";
-import { nitro } from "nitro/vite";
-import { defineConfig } from "vite";
-
-const appRoot = fileURLToPath(new URL(".", import.meta.url));
-
+import { fileURLToPath } from 'node:url';
+import react from '@vitejs/plugin-react';
+import tailwind from '@tailwindcss/vite';
+import {defineConfig} from 'vite';
 export default defineConfig({
-  plugins: [
-    tanstackStart({
-      srcDirectory: ".",
-      router: {
-        enableRouteGeneration: false,
-      },
-      server: { entry: "server" },
-    }),
-    nitro({ preset: "cloudflare_module" }),
-    viteReact(),
-    tailwindcss(),
-  ],
-  resolve: {
-    alias: { "@": appRoot },
-    dedupe: ["react", "react-dom", "@tanstack/react-start", "@tanstack/react-router"],
-  },
+  plugins:[react(),tailwind()],
+  resolve:{alias:{'@':fileURLToPath(new URL('.',import.meta.url))}},
+  server:{proxy:{'/api':'http://127.0.0.1:3000','/mcp':'http://127.0.0.1:3000'}}
 });

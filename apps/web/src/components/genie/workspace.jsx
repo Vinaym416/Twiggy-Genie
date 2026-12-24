@@ -37,7 +37,7 @@ import {
   TrackingTimeline,
   formatINR,
 } from "./commerce";
-import { useGenie, useConnectivity, usePreviewClock } from "@/hooks/use-genie";
+import { useGenie, useConnectivity, usePreviewClock } from "@/hooks/genie-context";
 import {
   Select,
   SelectContent,
@@ -429,7 +429,7 @@ export function ConversationFeed({
 }) {
   const end = useRef(null);
   useEffect(() => {
-    if (messages.length) end.current?.scrollIntoView({ block: "nearest" });
+    if (messages.length) end.current?.scrollIntoView?.({ block: "nearest" });
   }, [messages.length]);
   return (
     <div
@@ -510,7 +510,7 @@ export function WorkspaceShell({ data = null }) {
     state: online ? model.cartState : "offline",
     onQuantity: actions.changeQuantity,
     onRemove: actions.removeItem,
-    onReview: actions.requestPreview,
+    onReview: () => {setCartOpen(false);actions.requestPreview?.();},
     onRetry: actions.refreshCart,
     busy,
   };
@@ -553,7 +553,7 @@ export function WorkspaceShell({ data = null }) {
               <div className="preview-label">
                 <span className="status-dot" />
                 {connected
-                  ? "Connected to your service"
+                  ? (model.mode ? "Connected ? " + model.mode : "Connected to your service")
                   : model.recommendationEnabled
                     ? "AI FOOD IDEAS · COMMERCE NOT CONNECTED"
                     : "SERVICE NOT CONNECTED"}

@@ -161,6 +161,16 @@ function normalizeState(input) {
   };
 }
 
+function publicDishCards(name, payload) {
+  const groups = name === 'get_menu' ? [{...payload.restaurant, dishes:payload.items}] : payload.restaurants;
+  return (groups || []).flatMap(group => (group.dishes || []).map(d => ({
+    id:d.id, name:d.name, restaurant:group.name, cuisine:group.cuisine,
+    price:d.price, rating:d.rating, eta:d.eta_minutes == null ? 'Unavailable' : d.eta_minutes+' min',
+    spice_level:d.spice_level, allergens:d.allergens,
+    dietaryBadges:[d.veg_type,...(d.jain_friendly ? ['Jain friendly'] : [])]
+  })));
+}
+
 function summarizeToolPayload(name, payload) {
   if (!isPlainObject(payload)) {
     return { ok: false, error_code: 'INVALID_PAYLOAD' };
@@ -1608,6 +1618,7 @@ export function createAgentService({
           ok: result.ok,
           duration_ms: result.durationMs,
           summary,
+          ...(result.ok && ['search_restaurants', 'get_menu'].includes(name) ? { dishes: publicDishCards(name, result.payload) } : {}),
         });
 
         const ids = extractOutputIds(result.payload);

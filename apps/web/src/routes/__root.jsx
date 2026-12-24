@@ -8,7 +8,7 @@ import {
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { GenieProvider } from "../hooks/use-genie";
+import { LiveGenieProvider as GenieProvider } from "../hooks/live-genie";
 import { ThemeProvider } from "../hooks/use-theme";
 import appCss from "../styles.css?url";
 
@@ -95,25 +95,11 @@ export const Route = createRootRouteWithContext()({
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
   }),
-  shellComponent: RootShell,
+
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
   errorComponent: ErrorComponent,
 });
-
-function RootShell({ children }) {
-  return (
-    <html lang="en">
-      <head>
-        <HeadContent />
-      </head>
-      <body>
-        {children}
-        <Scripts />
-      </body>
-    </html>
-  );
-}
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
@@ -121,7 +107,7 @@ function RootComponent() {
   const forceLight = ["/", "/login", "/signup"].includes(pathname);
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={queryClient}><HeadContent/>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <ThemeProvider forceLight={forceLight}><GenieProvider><Outlet /></GenieProvider></ThemeProvider>
     </QueryClientProvider>

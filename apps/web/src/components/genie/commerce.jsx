@@ -49,6 +49,7 @@ export function DishCard({ dish, onAdd, onAsk, pending = false }) {
             {dish.rating}
           </span>
         </div>
+        <p className="text-xs">{dish.cuisine} {dish.spice_level != null && ("? Spice " + dish.spice_level + "/5")}</p>
         {dish.allergens?.length > 0 && (
           <p className="text-xs mb-3">Allergens: {dish.allergens.join(", ")}</p>
         )}
@@ -178,7 +179,7 @@ export function LiveCart({
                   <p className="text-xs text-muted-foreground">
                     {item.restaurant}
                   </p>
-                  <h3 className="text-sm font-medium mt-1">{item.name}</h3>
+                  <h3 className="text-sm font-medium mt-1">{item.name}</h3>{item.blocked && <span role="status">{item.block_message}</span>}
                 </div>
                 <strong className="text-sm">{formatINR(item.lineTotal)}</strong>
               </div>
@@ -260,7 +261,7 @@ export function LiveCart({
         )}
         <Button
           className="w-full mt-5"
-          disabled={!items.length || !onReview || busy || state === "offline"}
+          disabled={!items.length || cart?.checkout_eligible === false || !onReview || busy || state === "offline"}
           onClick={onReview}
         >
           Review order
@@ -292,6 +293,8 @@ export function CheckoutPreview({
         </h3>
         <ShieldCheck size={20} />
       </div>
+      <p className="text-xs">All orders are simulated.</p>
+      {preview.over_budget && <p className="notice">Approving this order means accepting the displayed total above your budget.</p>}
       {preview.items.map((i) => (
         <div key={i.id} className="flex justify-between text-sm border-b py-3">
           <span>

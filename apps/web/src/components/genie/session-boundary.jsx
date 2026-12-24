@@ -1,5 +1,5 @@
 import { Navigate } from "@tanstack/react-router";
-import { useGenie } from "@/hooks/use-genie";
+import { useGenie } from "@/hooks/genie-context";
 import { StateNotice } from "./ui";
 // Presentation gate only. The Node service owns sessions and authorizes every request.
 export function sessionDestination(auth, mode = "private") {

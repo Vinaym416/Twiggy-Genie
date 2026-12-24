@@ -1,7 +1,7 @@
 import { render, screen, cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const model = vi.hoisted(() => ({auth:null}));
-vi.mock('../hooks/use-genie', () => ({useGenie: () => model}));
+vi.mock('../hooks/genie-context', () => ({useGenie: () => model}));
 vi.mock('@tanstack/react-router', () => ({Navigate: ({to}) => <p>Redirect to {to}</p>}));
 import { SessionBoundary } from '../components/genie/session-boundary';
 afterEach(cleanup);

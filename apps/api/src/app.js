@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { loadConfig } from './config/env.js';
@@ -135,6 +136,12 @@ export function createApp({
       logger,
     })
   );
+
+  const webDist = fileURLToPath(new URL('../../web/src/dist/', import.meta.url));
+  app.use(express.static(webDist, {index:false}));
+  app.get(['/', '/login', '/signup', '/genie', '/settings', '/orders', '/connect'], (req,res,next) => {
+    res.sendFile('index.html', {root:webDist}, err => { if(err) next(err.status === 404 ? undefined : err); });
+  });
 
   app.use((req, res) => {
     res.locals.errorCode = 'NOT_FOUND';

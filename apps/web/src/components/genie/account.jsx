@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/select";
 import { Brand, Button, Field, StateNotice } from "./ui";
 import { AppFrame } from "./workspace";
-import { useGenie } from "@/hooks/use-genie";
+import { useGenie } from "@/hooks/genie-context";
 import { formatINR, TrackingTimeline } from "./commerce";
 export const CITIES = [
   "Bengaluru",
@@ -92,16 +92,6 @@ export function ProfileSetup({
         onSubmit(value);
       }}
     >
-      <Field label="Your name">
-        <input
-          className="input"
-          name="name"
-          autoComplete="name"
-          defaultValue={profile?.name || ""}
-          required
-          placeholder="What should Genie call you?"
-        />
-      </Field>
       <Field label="Your city">
         <Select value={city} onValueChange={setCity}>
           <SelectTrigger className="w-full input" aria-label="Your city">
@@ -312,7 +302,9 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
   );
 }
 export function AuthPage({ signup = false }) {
-  const { actions, busy, authError, signupNeedsProfile } = useGenie();
+  const { actions, busy, authError } = useGenie();
+  const [credentials,setCredentials] = useState(null);
+  const signupNeedsProfile = signup && credentials;
   return (
     <div className="auth-layout">
       <section className="auth-story">
@@ -360,14 +352,14 @@ export function AuthPage({ signup = false }) {
           </p>
           {signupNeedsProfile ? (
             <ProfileSetup
-              onSubmit={actions.saveProfile}
+              onSubmit={profile => actions.signup(credentials, profile)}
               busy={busy}
               error={authError}
             />
           ) : (
             <LoginForm
               signup={signup}
-              onSubmit={signup ? actions.signup : actions.login}
+              onSubmit={signup ? setCredentials : actions.login}
               busy={busy}
               error={authError}
             />
@@ -503,6 +495,7 @@ export function OrdersPage() {
         <p className="page-subtitle">
           Your past orders, all in one place.
         </p>
+        {data.authError && <p role="alert">{data.authError}</p>}
         <OrderHistory
           orders={data.orders}
           state={data.ordersState}

@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { AppFrame } from "./workspace";
 import { Button } from "./ui";
-import { useGenie } from "@/hooks/use-genie";
+import { useGenie } from "@/hooks/genie-context";
 export function serverSlug(name) {
   let slug =
     name
@@ -224,6 +224,7 @@ export function ConnectInstructions({ appName = "Twiggy Genie", mcpUrl }) {
 }
 export function ConnectPage() {
   const data = useGenie();
+  const [notice,setNotice]=useState("");
   return (
     <AppFrame data={data}>
       <main className="standard-page">
@@ -233,6 +234,7 @@ export function ConnectPage() {
           Connect your AI assistant to Twiggy Genie.
         </p>
         <ConnectInstructions />
+        <section className="surface p-5"><h2>MCP Inspector</h2><p>Select Streamable HTTP, paste the MCP URL above, and set the Authorization header to Bearer followed by your session token. Connect and select List Tools.</p>{data.actions?.copyToken ? <button className="btn btn-primary" onClick={async()=>{try{await data.actions.copyToken();setNotice("Session token copied.");}catch{setNotice("Clipboard unavailable. Allow clipboard access and retry.");}}}>Copy session token</button> : <a href="/login">Sign in to copy a session token</a>}<p role="status">{notice}</p></section>
       </main>
     </AppFrame>
   );

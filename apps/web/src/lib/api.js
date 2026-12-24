@@ -1,6 +1,6 @@
 // EDIT HERE: your Node Express API base, e.g. https://your-domain.com/api.
 
-export const API_URL = '';
+export const API_URL = 'https://twiggy-genie-tvvg.onrender.com/api';
 export const ENDPOINTS = {
   login: '/login',
   register: '/register',

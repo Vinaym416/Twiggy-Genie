@@ -8,7 +8,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { Brand } from "./ui";
-import { useGenie } from "@/hooks/use-genie";
+import { useGenie } from "@/hooks/genie-context";
 export function WelcomePage() {
   const { auth } = useGenie();
   const signedIn = auth?.status === "authenticated" && Boolean(auth?.user);
@@ -132,7 +132,7 @@ export function WelcomePage() {
           <p>Bengaluru · Mumbai · Delhi · Hyderabad · Chennai · Pune</p>
         </div>
       </main>
-      <footer className="welcome-footer">
+      <footer className="welcome-footer"><Link to="/connect">MCP setup</Link>
         <span>Good food. Just ask.</span>
       </footer>
     </div>

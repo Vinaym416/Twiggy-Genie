@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { getFoodRecommendation } from '@/lib/recommendations.functions';
 import { useAccountApi } from './use-account-api';
-const disconnected = { connected: false, auth: { status: 'anonymous', user: null }, profile: null, messages: [], tools: [], conversations: [], orders: [], cart: null, preview: null, order: null, status: 'ready', actions: {} };
-export const GenieContext = createContext(disconnected);
+import { GenieContext } from "./genie-context";
+export { GenieContext, useGenie, useConnectivity, usePreviewClock } from "./genie-context";
+const disconnected = {connected:false,orders:[],tools:[],conversations:[]};
 // Supply live server snapshots/callbacks here or configure the external account API.
 export function GenieProvider({ value = null, children }) {
  const recommend = useServerFn(getFoodRecommendation);
@@ -35,6 +36,3 @@ export function GenieProvider({ value = null, children }) {
  const model = {...disconnected, auth:account.auth, authError:account.error, profileError:account.error, signupNeedsProfile:account.needsProfile, ...value, profile, messages:value?.messages || messages, busy:busy || account.busy || value?.busy, recommendationError:error, recommendationEnabled:true, actions:{...account.actions,sendMessage,applyRecommendationProfile,newConversation:() => {if(!running.current){setMessages([]);setError('');}},...value?.actions}};
  return <GenieContext.Provider value={model}>{children}</GenieContext.Provider>;
 }
-export function useGenie() { return useContext(GenieContext); }
-export function useConnectivity() { const [online, setOnline] = useState(true); useEffect(() => { const update = () => setOnline(navigator.onLine); update(); window.addEventListener('online', update); window.addEventListener('offline', update); return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); }; }, []); return online; }
-export function usePreviewClock() { const [now, setNow] = useState(null); useEffect(() => { setNow(Date.now()); const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []); return now; }
