@@ -7,28 +7,84 @@ const optionalUrl = z
   .or(z.literal(''))
   .default('');
 
-export const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  HOST: z.string().trim().min(1).default('127.0.0.1'),
-  // Number of trusted reverse-proxy hops in front of Express. Set to 1 when
-  // the host terminates TLS and forwards to the app (e.g. Render/Caddy).
-  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
-  LOG_LEVEL: z
-    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
-    .default('info'),
-  DATABASE_URL: z.string().trim().min(1),
-  WEB_ORIGIN: z.string().trim().url().default('http://localhost:5173'),
-  // Optional; when omitted it is derived from PORT below.
-  MCP_INTERNAL_URL: optionalUrl,
-  TOKEN_TTL_HOURS: z.coerce.number().int().positive().default(24),
-  MODEL_MODE: z.enum(['rules', 'llm']).default('rules'),
-  MODEL_BASE_URL: optionalUrl,
-  MODEL_NAME: z.string().trim().default(''),
-  MODEL_API_KEY: z.string().default(''),
-  MODEL_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(0).default(0),
-  MODEL_FALLBACK_MODE: z.enum(['rules', 'llm']).default('rules'),
-});
+const MODEL_PROVIDER_HOSTS = new Set([
+  'api.groq.com',
+  'openrouter.ai',
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+]);
+
+export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    HOST: z.string().trim().min(1).default('127.0.0.1'),
+    // Number of trusted reverse-proxy hops in front of Express. Set to 1 when
+    // the host terminates TLS and forwards to the app (e.g. Render/Caddy).
+    TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    DATABASE_URL: z.string().trim().min(1),
+    WEB_ORIGIN: z.string().trim().url().default('http://localhost:5173'),
+    // Optional; when omitted it is derived from PORT below.
+    MCP_INTERNAL_URL: optionalUrl,
+    TOKEN_TTL_HOURS: z.coerce.number().int().positive().default(24),
+    MODEL_MODE: z.enum(['rules', 'llm']).default('rules'),
+    MODEL_BASE_URL: optionalUrl,
+    MODEL_NAME: z.string().trim().default(''),
+    MODEL_API_KEY: z.string().default(''),
+    MODEL_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(0).default(0),
+    MODEL_TIMEOUT_MS: z.coerce.number().int().min(100).max(120000).default(8000),
+    // Only deterministic rules fallback is supported; never fall back to a paid model.
+    MODEL_FALLBACK_MODE: z.enum(['rules']).default('rules'),
+  })
+  .superRefine((config, ctx) => {
+    if (!config.MODEL_BASE_URL) return;
+    let url;
+    try {
+      url = new URL(config.MODEL_BASE_URL);
+    } catch {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MODEL_BASE_URL'],
+        message: 'must be a valid URL',
+      });
+      return;
+    }
+    const host = url.hostname.toLowerCase();
+    const isLocal =
+      host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+    if (!MODEL_PROVIDER_HOSTS.has(host)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MODEL_BASE_URL'],
+        message: 'host is not an allowlisted free-provider endpoint',
+      });
+    }
+    if (url.protocol !== 'https:' && !(isLocal && url.protocol === 'http:')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MODEL_BASE_URL'],
+        message: 'must use HTTPS (HTTP is allowed only for localhost)',
+      });
+    }
+    if (url.username || url.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MODEL_BASE_URL'],
+        message: 'must not include credentials',
+      });
+    }
+    if (/\/chat\/completions\/?$/.test(url.pathname)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MODEL_BASE_URL'],
+        message: 'must exclude /chat/completions',
+      });
+    }
+  });
 
 export function loadConfig(env = process.env) {
   const result = envSchema.safeParse(env);

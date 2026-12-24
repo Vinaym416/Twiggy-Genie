@@ -16,6 +16,7 @@
         "test": "npm --workspace twiggy-api run test",
         "test:integration": "npm --workspace twiggy-api run test:integration",
         "test:mcp": "npm --workspace twiggy-api run test:mcp",
+        "test:model": "npm --workspace twiggy-api run test:model",
         "prisma:generate": "npm --workspace twiggy-api run prisma:generate",
         "db:generate": "npm --workspace twiggy-api run prisma:generate",
         "db:migrate": "npm --workspace twiggy-api run db:migrate",
