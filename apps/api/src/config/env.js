@@ -28,6 +28,7 @@ export const envSchema = z
       .default('info'),
     DATABASE_URL: z.string().trim().min(1),
     WEB_ORIGIN: z.string().trim().url().default('http://localhost:5173'),
+    WEB_ORIGINS: z.string().trim().default(''),
     // Optional; when omitted it is derived from PORT below.
     MCP_INTERNAL_URL: optionalUrl,
     TOKEN_TTL_HOURS: z.coerce.number().int().positive().default(24),
@@ -41,6 +42,22 @@ export const envSchema = z
     MODEL_FALLBACK_MODE: z.enum(['rules']).default('rules'),
   })
   .superRefine((config, ctx) => {
+    for (const [index, value] of config.WEB_ORIGINS.split(',').entries()) {
+      const origin = value.trim();
+      if (!origin) continue;
+      try {
+        const url = new URL(origin);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+          throw new Error('invalid origin');
+        }
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['WEB_ORIGINS'],
+          message: `entry ${index + 1} must be a valid HTTP or HTTPS origin`,
+        });
+      }
+    }
     if (!config.MODEL_BASE_URL) return;
     let url;
     try {
@@ -85,6 +102,13 @@ export const envSchema = z
       });
     }
   });
+
+  export function resolveWebOrigins(config) {
+    return [...new Set([config.WEB_ORIGIN, ...config.WEB_ORIGINS.split(',')]
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+      .map((origin) => new URL(origin).origin))];
+  }
 
 export function loadConfig(env = process.env) {
   const result = envSchema.safeParse(env);

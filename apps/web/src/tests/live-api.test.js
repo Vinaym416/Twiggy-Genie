@@ -1,5 +1,5 @@
-import {describe,it,expect} from 'vitest';
-import {readEvents,profileBody,orderView} from '../lib/live-api';
+import {describe,it,expect,vi} from 'vitest';
+import {readEvents,profileBody,orderView,request} from '../lib/api';
 function chunks(text) {
   const bytes = new TextEncoder().encode(text);
   return new Response(new ReadableStream({start(controller){
@@ -8,6 +8,16 @@ function chunks(text) {
   }}));
 }
 describe('live API contracts',()=>{
+  it('sends requests to the configured API host',async()=>{
+    const fetchMock=vi.fn().mockResolvedValue(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}));
+    vi.stubGlobal('fetch',fetchMock);
+    try {
+      await request('/auth/login',{body:{email:'demo@example.test',password:'test-password'}});
+      expect(fetchMock.mock.calls[0][0]).toBe('https://twiggy-genie-tvvg.onrender.com/api/auth/login');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('decodes split NDJSON and multibyte currency without losing the last event',async()=>{
     const events=[];
     await readEvents(chunks('{"text":"₹250"}\n{"type":"done"}'),'ndjson',e=>events.push(e));

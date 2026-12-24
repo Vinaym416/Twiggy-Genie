@@ -51,6 +51,45 @@ test('health endpoint responds with ok', async () => {
   assert.equal(res.body.status, 'ok');
 });
 
+test('API allows browser requests from the configured web origin', async () => {
+  const origin = new URL(config.WEB_ORIGIN).origin;
+  const res = await request(app)
+    .options('/api/auth/login')
+    .set('Origin', origin)
+    .set('Access-Control-Request-Method', 'POST')
+    .set('Access-Control-Request-Headers', 'authorization,content-type');
+
+  assert.equal(res.status, 204);
+  assert.equal(res.headers['access-control-allow-origin'], origin);
+  assert.match(res.headers['access-control-allow-headers'], /Authorization/i);
+});
+
+test('API allows configured additional web origins', async () => {
+  const localOrigin = 'http://localhost:5173';
+  const localApp = createApp({
+    db: prisma,
+    config: { ...config, WEB_ORIGINS: localOrigin },
+  });
+  const res = await request(localApp)
+    .options('/api/auth/login')
+    .set('Origin', localOrigin)
+    .set('Access-Control-Request-Method', 'POST')
+    .set('Access-Control-Request-Headers', 'authorization,content-type');
+
+  assert.equal(res.status, 204);
+  assert.equal(res.headers['access-control-allow-origin'], localOrigin);
+});
+
+test('API rejects cross-origin state-changing requests', async () => {
+  const res = await request(app)
+    .post('/api/auth/login')
+    .set('Origin', 'https://untrusted.example')
+    .send({});
+
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error.code, 'INVALID_ORIGIN');
+});
+
 test('signup creates user/profile/cart/session and returns only safe fields', async () => {
   const password = 'Use-A-Unique-Local-Test-Password';
   const res = await request(app)

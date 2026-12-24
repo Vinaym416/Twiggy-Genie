@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { loadConfig } from './config/env.js';
+import { resolveWebOrigins } from './config/env.js';
 import { prisma } from './db/client.js';
 import { HttpError, errorBody } from './auth/errors.js';
 import { createAuthService } from './auth/service.js';
@@ -38,6 +39,33 @@ export function createApp({
     app.set('trust proxy', config.TRUST_PROXY);
   }
   app.use(createRequestIdMiddleware());
+
+  const webOrigins = resolveWebOrigins(config);
+  app.use((req, res, next) => {
+    const origin = req.get('Origin');
+    if (origin) {
+      res.vary('Origin');
+      if (webOrigins.includes(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Accept, Authorization, Content-Type');
+      }
+    }
+    if (
+      origin &&
+      !webOrigins.includes(origin) &&
+      !req.path.startsWith('/mcp') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+    ) {
+      return res
+        .status(403)
+        .json(errorBody(403, 'INVALID_ORIGIN', 'Invalid request origin'));
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(origin && !webOrigins.includes(origin) ? 403 : 204);
+    }
+    next();
+  });
 
   if (logger) {
     app.use((req, res, next) => {

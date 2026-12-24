@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { GenieContext } from "./genie-context";
-import { request, readEvents, basket, orderView, profileBody } from "../lib/live-api";
+import { request, readEvents, basket, orderView, profileBody } from "../lib/api";
 
 export function LiveGenieProvider({ children }) {
   const [session, setSession] = useState(null);

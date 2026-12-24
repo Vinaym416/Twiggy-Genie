@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { resolveWebOrigins } from '../config/env.js';
 import { createMcpServer } from './tools.js';
 
 function sendJsonRpcError(res, status, code, message) {
@@ -11,8 +12,7 @@ function sendJsonRpcError(res, status, code, message) {
 }
 
 export function resolveAllowedOrigins(config) {
-  const origin = new URL(config.WEB_ORIGIN).origin;
-  return [origin];
+  return resolveWebOrigins(config);
 }
 
 export function createMcpRouter({ service, requireAuth, config, logger } = {}) {
