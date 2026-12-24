@@ -42,19 +42,26 @@ export function createApp({
   if (logger) {
     app.use((req, res, next) => {
       const startedAt = process.hrtime.bigint();
-      res.on('finish', () => {
+      const request = { request_id: req.id, method: req.method, path: req.path };
+      logger.info?.({ ...request, event: 'http.request' }, 'request received');
+      const logResponse = () => {
+        res.off('finish', logResponse);
+        res.off('close', logResponse);
         const entry = {
-          request_id: req.id,
-          method: req.method,
-          path: req.path,
-          status: res.statusCode,
+          ...request,
+          event: 'http.response',
+          outcome: res.writableFinished ? 'completed' : 'interrupted',
+          status: res.headersSent ? res.statusCode : null,
+          content_type: res.getHeader('content-type'),
           duration_ms: Number(process.hrtime.bigint() - startedAt) / 1e6,
         };
         if (res.locals.errorCode) {
           entry.error_code = res.locals.errorCode;
         }
-        logger.info?.(entry, 'request completed');
-      });
+        logger.info?.(entry, res.writableFinished ? 'request completed' : 'request interrupted');
+      };
+      res.once('finish', logResponse);
+      res.once('close', logResponse);
       next();
     });
   }
