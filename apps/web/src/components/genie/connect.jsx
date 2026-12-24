@@ -70,7 +70,7 @@ export function ConnectInstructions({ appName = "Twiggy Genie", mcpUrl }) {
     () => setOriginUrl(new URL("/mcp", window.location.origin).toString()),
     [],
   );
-  const url = mcpUrl || originUrl;
+  const url = mcpUrl || import.meta.env.MCP_URL || originUrl;
   const slug = serverSlug(appName);
   const command = `claude mcp add --scope user --transport http ${slug} ${shellQuote(url)}`;
   const claude = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${encodeURIComponent(appName)}&connectorUrl=${encodeURIComponent(url)}`;
@@ -175,8 +175,7 @@ export function ConnectInstructions({ appName = "Twiggy Genie", mcpUrl }) {
           <CopyButton value={url} label="Copy MCP server URL" />
         </div>
         <p className="text-xs text-muted-foreground">
-          This frontend provides instructions only. Your separately implemented
-          MCP service must be available at this address.
+          The verified MCP connection uses Streamable HTTP and a Bearer token in the Authorization header. Use MCP Inspector or the official SDK for a confirmed connection. ChatGPT and Claude connectors may require OAuth or support different authentication; those integrations are not verified.
         </p>
       </section>
       <section className="surface p-6 mt-5">

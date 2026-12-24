@@ -25,4 +25,5 @@ npm-debug.log*
 Thumbs.db
 
 #dataset mentioned in problem statement
-data/
+data/*
+!data/README.md

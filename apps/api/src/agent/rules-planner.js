@@ -58,6 +58,10 @@ export function classifyIntent(text) {
   if (/\b(?:order|checkout|place|buy|get\s+me)\b/i.test(value)) {
     return 'order';
   }
+  // A dish request with a serving count is an ordering request unless the
+  // user explicitly asks only to search, compare or view options.
+  if (/\bfor\s+(?:[1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)\s*[.!?]*$/i.test(value) &&
+      !/\b(?:find|search|show|suggest|recommend|compare|menu|price|options)\b/i.test(value)) return 'order';
   return 'search';
 }
 
@@ -447,6 +451,22 @@ export async function planRulesTurn({
       Array.isArray(search.payload.restaurants) &&
       search.payload.restaurants.length > 0;
     if (hasMatches) {
+      if (intentForFormat === 'order') {
+        const candidates = eligibleDishesFromSearch(search.payload).filter(dish => {
+          if (/\bbiryanis?\b/i.test(userText) && !/\bbiryani\b/i.test(dish.name)) return false;
+          return !queryValue || dish.name.toLowerCase().includes(queryValue.toLowerCase()) ||
+            (/\bfrom\b/i.test(userText) && dish.restaurant_name?.toLowerCase().includes(queryValue.toLowerCase()));
+        });
+        const candidate = candidates[0];
+        if (candidate) {
+          // This is merely an editable cart and preview, never a placement.
+          // Actual eligibility, quantity and budget are validated by MCP.
+          const add = await call('add_to_cart', { dish_id: candidate.id, operation: 'add', quantity: constraints.quantity || 1 });
+          if (!add.ok) return { assistantText: formatCartResponse(add.payload), outcome: 'safe_fallback' };
+          const review = await call('preview_order', {});
+          return { assistantText: formatPreviewResponse(review.payload), outcome: review.ok ? 'preview_ready' : 'safe_fallback', preview: review.ok ? review.payload : null };
+        }
+      }
       return {
         assistantText: formatSearchResponse(search.payload, {
           intent: intentForFormat,

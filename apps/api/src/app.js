@@ -96,26 +96,19 @@ export function createApp({
 
   app.use(express.json({ limit: '1mb' }));
 
-  app.use(
-    rateLimit({
-      windowMs: 15 * 60 * 1000,
-      limit: 100,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      handler(req, res) {
-        res.locals.errorCode = 'RATE_LIMITED';
-        res
-          .status(429)
-          .json(
-            errorBody(
-              429,
-              'RATE_LIMITED',
-              'Too many requests, please try again later.'
-            )
-          );
-      },
-    })
-  );
+  // Prevent one evaluator or the internal MCP client from consuming the
+  // entire service's allowance. Unauthenticated requests retain the tight IP
+  // limit; authenticated traffic is still bounded by IP and by verified user.
+  const limited = (req, res) => {
+    res.locals.errorCode = 'RATE_LIMITED';
+    res.status(429).json(errorBody(429, 'RATE_LIMITED', 'Too many requests, please try again later.'));
+  };
+  const limiterDefaults = { windowMs: 15 * 60 * 1000, standardHeaders: 'draft-8', legacyHeaders: false, handler: limited };
+  const publicAuthPath = req => ['/api/auth/signup', '/api/auth/login', '/api/eval/token'].includes(req.path);
+  const hasBearer = req => /^Bearer\s+\S+$/i.test(req.get('Authorization') || '');
+  app.use(rateLimit({ ...limiterDefaults, limit: 100, skip: req => hasBearer(req) && !publicAuthPath(req) }));
+  app.use(rateLimit({ ...limiterDefaults, limit: 1500, skip: req => !hasBearer(req) || publicAuthPath(req) }));
+  const verifiedUserLimiter = rateLimit({ ...limiterDefaults, limit: 100, keyGenerator: req => req.auth.user.id });
 
   app.get('/health', async (req, res) => {
     try {
@@ -136,7 +129,11 @@ export function createApp({
   });
 
   const authService = createAuthService({ db, config, now });
-  const requireAuth = createRequireAuth({ db, now });
+  const authenticate = createRequireAuth({ db, now });
+  const requireAuth = (req, res, next) => authenticate(req, res, err => {
+    if (err) return next(err);
+    return verifiedUserLimiter(req, res, next);
+  });
   app.use(createAuthRouter({ service: authService, requireAuth }));
 
   const commerceService = createCommerceService({ db, now });

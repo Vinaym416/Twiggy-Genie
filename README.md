@@ -4,11 +4,11 @@ Twiggy Genie is a food-ordering backend for a simulated multi-city catalogue. It
 
 ## Scope and current status
 
-- The repository contains the API only. There is no frontend application yet.
+- The repository contains an Express API and React/Vite frontend in `apps/web/src`.
 - The agent supports deterministic rules mode by default and an optional OpenAI-compatible free-provider adapter. There is no paid-model fallback.
 - `POST /api/chat` streams NDJSON events. Message text is emitted as a complete composed `message_delta` (`composed: true`), not token-by-token provider streaming.
 - Order placement is always controller-owned. The model-facing tool list hides `place_order`; the controller calls it only after explicit human approval of a current server-held preview.
-- Preference memory (`"my usual"`) and order status timelines in chat and SSE are included. Voice input, shared group orders, weather features and a frontend application are not included.
+- Preference memory (`"my usual"`) and order status timelines in chat and SSE are included. Voice input, shared group orders and weather features are not claimed.
 
 ## Layout
 
@@ -84,8 +84,23 @@ Config is validated with Zod on startup; invalid values stop the server with a r
 | `npm run db:seed` | Validate the dataset and idempotently upsert the catalogue |
 | `npm run db:studio` | Open Prisma Studio locally (never expose publicly) |
 | `npm run inspect:data` | Validate and print dataset distributions (no description text) |
+| `npm run test:web` | Frontend unit tests |
+| `npm run build` | Compile the Vite frontend (install its pinned dependencies first) |
+| `npm run eval -- --mode llm --cases 1-25 --run-id demo` | Real HTTP eval of organizer intents; save sanitized JSON/Markdown results |
 
-All root scripts delegate to the `twiggy-api` workspace and run inside `apps/api`.
+Evaluation: set `TEST_URL` to your designated demo API origin and choose `--mode rules` or `--mode llm` to match server configuration. Use `--model <identifier>` to record the configured model, and `--resume` with the same `--run-id` for remaining unique cases. Adjust `--pause-ms` and `--max-provider-requests` to leave quota for demo. Actual mode/fallback and provider requests are recorded separately. Do not label a fallback as a model-backed run. Results remain partial until all required cases have been tested and reviewed.
+
+API scripts delegate to the `twiggy-api` workspace. Frontend scripts use `apps/web/src` (its own pinned lockfile).
+
+```powershell
+npm run dev:api
+# In another terminal, once frontend dependencies are installed:
+npm run dev:web
+npm run test:web
+npm run build
+```
+
+For the Render web service, set the repository-root build command to `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build`, start command `npm start`, and health path `/health`. The existing Neon database should not be reset or reseeded on every deploy. Express serves the built frontend from `apps/web/src/dist`. Do not set a frontend API URL for same-origin hosting; if using a separate frontend, set only its public API origin and configure the backend allowed web origin. The backend requires bearer authentication; MCP Inspector or the SDK can supply the Authorization header. ChatGPT/Claude connector compatibility is not claimed unless separately verified.
 
 ## Data and seeding
 
@@ -338,7 +353,7 @@ The repository does not create, push or deploy cloud resources.
    ```
    Confirm 120 restaurants and 3000 dishes, and do not reset or re-seed on every startup.
 3. **Create a free web service** from the pushed repo (for example Render Free Web Service, Node runtime, repo root):
-   - Build command: `npm ci && npm run db:generate` (there is no frontend build).
+   - Build command: `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build` (includes Vite frontend).
    - Start command: `npm start`.
    - Health check path: `/health`.
    - Do not pin `PORT`; the host injects it. Bind `HOST=0.0.0.0` and set `TRUST_PROXY=1` for one TLS-terminating proxy hop.
@@ -353,5 +368,38 @@ The repository does not create, push or deploy cloud resources.
    $token = (Invoke-RestMethod "$b/api/eval/token" -Method Post -ContentType 'application/json' -Body $payload).token
    npx --yes @modelcontextprotocol/inspector --cli --server-url "$b/mcp" --transport http --header "Authorization: Bearer $token" --method tools/list --format json
    ```
-   Optionally run `npm run test:mcp` with `TEST_URL=$b` and the cloud DB URL set as `TEST_DATABASE_URL`. The acceptance script's safety guard only accepts a database named `twiggy_test`, or `twiggy_demo` with `TWIGGY_ALLOW_DESIGNATED_DEMO_DB=1` (create that database/branch in your own project; only run against your own demo database). The script applies committed migrations, verifies/cleans only its synthetic users/orders, and the API rate limit is 100 requests per 15 minutes per process.
+   Optionally run `npm run test:mcp` with `TEST_URL=$b` and the cloud DB URL set as `TEST_DATABASE_URL`. The acceptance script's safety guard only accepts a database named `twiggy_test`, or `twiggy_demo` with `TWIGGY_ALLOW_DESIGNATED_DEMO_DB=1` (create that database/branch in your own project; only run against your own demo database). The script applies committed migrations, verifies/cleans only its synthetic users/orders, and the verified user limit is 100 requests per 15 minutes, with separate anonymous and authenticated IP limits.
 5. **Free-host caveat:** free instances can sleep after idle; the first cold request may take around a minute. Measure it before sharing the URL and re-check provider/host quotas before relying on it. If no eligible persistent free host exists, keep the local API.
+
+
+## Verified feature status (local checkout)
+
+| Playbook gate | State |
+| --- | --- |
+| Day 3 authenticated Streamable HTTP MCP | Tested: all 8 exact names, SDK and Inspector, standalone MCP acceptance 8/8 |
+| Day 4 real agent, hard constraints, preview and independent approval | Tested locally, including real Groq 20B tool use and rate-limit fallback; broader model run remains limited by free quota |
+| Day 4/7 React JSX frontend, actual cart and status stream | 40 frontend tests plus real local browser signup, order preview, approval, cart clear and owned history |
+| Day 5 official intents | 40 attempted in rules mode; 35 strict passes, 5 strict failures, 0 errors, 0 detected constraint violations. 87.5% task success, 1.6 mean tool calls, mean 99.425 ms, p95 171 ms, zero model requests |
+| Day 5 model evidence | Final Groq 20B smoke: 2 attempted, both safe/pass; one actual llm-mode case, one explicit fallback due to provider 429. Remaining model quota not verified. |
+| Public demo | Existing backend health and MCP verified at https://twiggy-genie-tvvg.onrender.com; web root returned 404. No new deploy was authorized. |
+
+All 138 backend tests passed on a disposable PostgreSQL database, not the live Neon database. Use the signup form with a unique disposable test email/password and synthetic profile for the browser demo; do not share credentials. The eval profile endpoint independently creates a new user for each case. Exact token request body:
+
+~~~json
+{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+~~~
+
+### Exact MCP argument summary
+
+| Tool | Arguments |
+| --- | --- |
+| search_restaurants | Optional query, cuisine, restaurant_id, veg, diet, allergens, max_price, max_total, quantity, min_rating, max_eta, min_spice, max_spice, limit, cursor |
+| get_menu | restaurant_id required; optional item filters from search (except cuisine and restaurant search) |
+| add_to_cart | dish_id except clear; quantity, operation (add/set/remove/replace/clear), replacement_dish_id, constraints, max_total, expected_cart_version, request_id |
+| view_cart | {} |
+| preview_order | {} |
+| place_order | confirmation_id required; accept_budget_overage optional |
+| track_order | order_id required |
+| cancel_order | order_id required |
+
+See [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](docs/TESTING.md), [AI_USAGE.md](docs/AI_USAGE.md), and [dataset setup](data/README.md). Actual eval reports: [rules baseline](evals/reports/final-20261224-rules.md), [model smoke](evals/reports/final-20261224-model.md). These are measured local results; the live website, cold start, incognito/mobile verification, final model-backed batch, personal review and submission are still pending. No commit or deployment performed.

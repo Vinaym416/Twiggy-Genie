@@ -272,6 +272,7 @@ export function createModelAdapter({
       messages,
       temperature: safeTemperature,
       max_tokens: MAX_COMPLETION_TOKENS,
+      ...(endpoint.provider === 'groq' && /^openai\/gpt-oss-/.test(config.MODEL_NAME) ? { reasoning_effort: 'low' } : {}),
       ...(openAiTools.length > 0
         ? { tools: openAiTools, tool_choice: 'auto' }
         : {}),

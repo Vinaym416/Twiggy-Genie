@@ -630,12 +630,8 @@ test('scripted model loop calls real MCP tools and hard constraints override mod
   assert.equal(adapter.calls.length, 2);
   assert.equal(adapter.calls[0].toolNames.includes('place_order'), false);
   assert.deepEqual(adapter.calls[0].toolNames.sort(), [
-    'add_to_cart',
-    'cancel_order',
     'get_menu',
-    'preview_order',
     'search_restaurants',
-    'track_order',
     'view_cart',
   ]);
 
@@ -2044,7 +2040,9 @@ test('two concurrent turns on one conversation return a clear conflict without s
 
   releaseModel();
   const completed = await running;
-  assert.equal(completed.mode, 'llm');
+  assert.equal(completed.mode, 'fallback');
+  assert.equal(completed.fallback_reason, 'MODEL_PLAN_INCOMPLETE');
+  assert.ok(completed.events.some(event => event.type === 'tool_end' && event.tool === 'search_restaurants' && event.ok));
   assert.equal(completed.outcome, 'informational', completed.message);
   const stored = await prisma.conversation.findUnique({
     where: { id: first.conversation_id },
@@ -2053,4 +2051,24 @@ test('two concurrent turns on one conversation return a clear conflict without s
   assert.equal(stored.version, 4);
   assert.equal(stored.messages.length, 4);
   assert.equal(stored.state.pendingConfirmation, null);
+});
+
+test('provider rate-limit attempts are counted instead of silently disappearing', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const adapter = scriptedAdapter([{ ...fallbackResult('PROVIDER_RATE_LIMITED'), providerRequests: 1 }]);
+  const service = createAgentService({ db: prisma, config: llmConfig, mcpUrl, modelAdapter: adapter });
+  const result = await service.runTurn({ userId: user.userId, token: user.token, text: 'veg under 300' });
+  assert.equal(result.mode, 'fallback');
+  assert.equal(result.usage.provider_requests, 1);
+  assert.equal(result.events.find(e => e.type === 'done').provider_requests, 1);
+});
+test('a model that stops without performing a concrete search cannot invent results', async () => {
+  const user = await evalUser({ diet: 'veg', budget: 500 });
+  const adapter = scriptedAdapter([llmResult({ content: 'Try a wonderful meal today.' })]);
+  const service = createAgentService({ db: prisma, config: llmConfig, mcpUrl, modelAdapter: adapter });
+  const result = await service.runTurn({ userId: user.userId, token: user.token, text: 'veg under 300' });
+  assert.equal(result.mode, 'fallback');
+  assert.equal(result.fallback_reason, 'MODEL_PLAN_INCOMPLETE');
+  assert.ok(result.events.some(e => e.type === 'tool_end' && e.ok && e.tool === 'search_restaurants'));
+  assert.equal(await prisma.order.count(), 0);
 });

@@ -53,3 +53,17 @@ jobs:
         run: npm run inspect:data
       - name: Run API tests against disposable twiggy_test
         run: npm test
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/src/package-lock.json
+      - run: npm ci --prefix apps/web/src
+      - run: npm run test:web
+      - run: npm --prefix apps/web/src run build

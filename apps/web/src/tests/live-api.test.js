@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {readEvents,profileBody,orderView,request} from '../lib/api';
+import {API_URL,readEvents,profileBody,orderView,request} from '../lib/api';
 function chunks(text) {
   const bytes = new TextEncoder().encode(text);
   return new Response(new ReadableStream({start(controller){
@@ -13,7 +13,7 @@ describe('live API contracts',()=>{
     vi.stubGlobal('fetch',fetchMock);
     try {
       await request('/auth/login',{body:{email:'demo@example.test',password:'test-password'}});
-      expect(fetchMock.mock.calls[0][0]).toBe('https://twiggy-genie-tvvg.onrender.com/api/auth/login');
+      expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/auth/login`);
     } finally {
       vi.unstubAllGlobals();
     }

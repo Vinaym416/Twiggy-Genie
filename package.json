@@ -23,6 +23,10 @@
         "db:deploy": "npm --workspace twiggy-api run db:deploy",
         "db:seed": "npm --workspace twiggy-api run db:seed",
         "db:studio": "npm --workspace twiggy-api run db:studio",
-        "inspect:data": "node scripts/inspect-data.js"
+        "inspect:data": "node scripts/inspect-data.js",
+        "dev:web": "npm --prefix apps/web/src run dev",
+        "test:web": "npm --prefix apps/web/src test",
+        "build": "npm --prefix apps/web/src run build",
+        "eval": "node scripts/eval.js"
     }
 }

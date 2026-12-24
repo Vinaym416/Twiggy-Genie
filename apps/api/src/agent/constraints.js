@@ -70,6 +70,12 @@ const STOPWORDS = new Set([
   'and',
   'are',
   'arrive',
+  'arrives',
+  'arriving',
+  'lunch',
+  'dinner',
+  'breakfast',
+  'light',
   'as',
   'at',
   'be',
@@ -332,6 +338,10 @@ function parseAllergenNegations(text) {
     if (canonical) found.push(canonical);
   }
 
+  for (const match of text.matchAll(/\b(gluten|wheat|tree[-\s]*nuts?|peanuts?|soy|soya|dairy|milk|eggs?|shellfish|shrimp|prawns?)[-\s]+free\b/gi)) {
+    const canonical = normalizeAllergen(match[1]);
+    if (canonical) found.push(canonical);
+  }
   return dedupeStrings(found);
 }
 
@@ -452,6 +462,7 @@ function parseDiet(text) {
 
 function parseCuisine(text) {
   const lower = text.toLowerCase();
+  if (/\bdesserts?\b/i.test(text)) return 'Desserts';
   for (const cuisine of KNOWN_CUISINES) {
     if (lower.includes(cuisine.toLowerCase())) return cuisine;
   }
@@ -461,6 +472,8 @@ function parseCuisine(text) {
 function extractRemainderQuery(text, constraints, unknownAllergens) {
   let remainder = text;
   const stripPatterns = [
+    /\b(?:gluten|wheat|tree[-\s]*nuts?|peanuts?|soy|soya|dairy|milk|eggs?|shellfish|shrimp|prawns?)[-\s]+free\b/gi,
+    /\bdesserts?\b/gi,
     /\b(?:very\s+spicy|extra\s+spicy|too\s+spicy|bahut\s+teekha|thoda\s+aur\s+teekha|not\s+spicy|no\s+spice|without\s+spice|less\s+spicy|less\s+teekha|thoda\s+spicy|thoda\s+teekha|little\s+spicy|little\s+teekha|milder|mild|kam\s+teekha|medium\s+spic(?:e|y)|spicy|teekha|tikha|mirchi|hot)\b/gi,
     /\b(?:jain|jain\s+food|jain\s+only|eggetarian|eggitarian|egg\s+vegetarian|non[-\s]?vegetarian|non[-\s]?veg|vegetarian|pure\s+veg|veg\s+only|veg)\b/gi,
     /\b(?:no|without|avoid|excluding|exclude|free\s+(?:of|from)|allergic\s+to|allergy\s+to)\s+(?:(?:gluten|wheat|tree\s*nut|tree\s*nuts|nut|nuts|peanut|peanuts|soy|soya|dairy|milk|egg|eggs|shellfish|shrimp|prawn|prawns)[\s,]*(?:and\s+)?)+/gi,

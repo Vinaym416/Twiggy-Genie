@@ -446,11 +446,12 @@ test('A06 request IDs are bounded, propagate to headers/logs, and logs redact se
   const firstLogs = capture.entries.filter(
     (entry) => entry.request_id === first.headers['x-request-id']
   );
-  assert.equal(firstLogs.length, 1);
-  assert.equal(firstLogs[0].method, 'GET');
-  assert.equal(firstLogs[0].path, '/health');
-  assert.equal(firstLogs[0].status, 200);
-  assert.equal(typeof firstLogs[0].duration_ms, 'number');
+  assert.equal(firstLogs.length, 2);
+  assert.ok(firstLogs.some(entry => entry.event === 'http.request' && entry.method === 'GET' && entry.path === '/health'));
+  const completed = firstLogs.find(entry => entry.event === 'http.response');
+  assert.ok(completed);
+  assert.equal(completed.status, 200);
+  assert.equal(typeof completed.duration_ms, 'number');
 
   // Valid supplied ID is echoed (bounded charset/length).
   const supplied = await request(logApp)
@@ -630,7 +631,7 @@ test('typed errors hide internal details and health reports 503 when the databas
   assert.equal(healthDown.body.error.message, 'Database unavailable');
   assert.equal(JSON.stringify(healthDown.body).includes('DATABASE_DOWN_INTERNAL'), false);
   const downLog = downCapture.entries.find(
-    (entry) => entry.request_id === healthDown.headers['x-request-id']
+    (entry) => entry.request_id === healthDown.headers['x-request-id'] && entry.event === 'http.response'
   );
   assert.ok(downLog);
   assert.equal(downLog.error_code, 'DEPENDENCY_UNAVAILABLE');

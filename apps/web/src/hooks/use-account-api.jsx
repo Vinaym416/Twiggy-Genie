@@ -9,8 +9,10 @@ export function useAccountApi({ enabled = true, api = accountApi, onSessionChang
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const locked = useRef(false);
+  const sessionVersion = useRef(0);
   const change = useRef(onSessionChange); change.current = onSessionChange;
   const adopt = session => {
+    sessionVersion.current++;
     setAuth({ status: session.user ? 'authenticated' : 'anonymous', user: session.user, needsProfile: session.needsProfile });
     setProfile(session.profile); setNeedsProfile(session.needsProfile);
     change.current?.();
@@ -18,19 +20,20 @@ export function useAccountApi({ enabled = true, api = accountApi, onSessionChang
   useEffect(() => {
     if (!enabled || !api.configured) return;
     const controller = new AbortController();
+    const version = sessionVersion.current;
     api.session(controller.signal).then(session => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && version === sessionVersion.current) {
         setAuth({ status: session.user ? 'authenticated' : 'anonymous', user: session.user, needsProfile: session.needsProfile });
         setProfile(session.profile); setNeedsProfile(session.needsProfile);
       }
     }).catch(err => {
-      if (!controller.signal.aborted) { setAuth({ status: 'anonymous', user: null }); setError(err.message); }
+      if (!controller.signal.aborted && version === sessionVersion.current) { setAuth({ status: 'anonymous', user: null }); setError(err.message); }
     });
     return () => controller.abort();
   }, [enabled, api]);
   const run = async operation => {
     if (locked.current) return false;
-    locked.current = true; setBusy(true); setError('');
+    locked.current = true; sessionVersion.current++; setBusy(true); setError('');
     try { await operation(); return true; }
     catch (err) {
       if (err.status === 401) adopt({ user: null, profile: null, needsProfile: false });
