@@ -1,5 +1,5 @@
-const apiOrigin = (import.meta.env.API_URL || '').trim().replace(/\/+$/, '');
-export const API_URL = apiOrigin ? `${apiOrigin}/api` : '/api';
+// Browser requests stay on the web origin through the Vite/Vercel proxy.
+export const API_URL = '/api';
 export const ENDPOINTS = {
   login: '/login',
   register: '/register',
@@ -9,12 +9,12 @@ export const ENDPOINTS = {
   recommend: '/recommend',
 };
 
-export async function request(path, { token, signal, body, method = body ? 'POST' : 'GET', stream } = {}) {
+export async function request(path, { sessionId, signal, body, method = body ? 'POST' : 'GET', stream } = {}) {
   const base = API_URL.trim().replace(/\/+$/, '');
   const route = path.startsWith('/') ? path : `/${path}`;
   const response = await fetch(base + route, {
-    method, signal, cache: 'no-store',
-    headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(body && { 'Content-Type': 'application/json' }) },
+    method, signal, cache: 'no-store', credentials: 'same-origin',
+    headers: { 'X-Twiggy-Web': '1', ...(sessionId && { 'X-Twiggy-Session': sessionId }), ...(body && { 'Content-Type': 'application/json' }) },
     body: body && JSON.stringify(body),
   });
   if (!response.ok) {

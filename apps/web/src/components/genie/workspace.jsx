@@ -262,44 +262,41 @@ export function AppFrame({ children, current = "genie", data }) {
     </div>
   );
 }
+const toolLabels = {
+  search_restaurants: "Finding restaurants and dishes",
+  get_menu: "Checking the menu",
+  add_to_cart: "Updating your cart",
+  view_cart: "Checking your cart",
+  preview_order: "Preparing your order for review",
+  place_order: "Placing your confirmed order",
+  track_order: "Checking delivery progress",
+  cancel_order: "Cancelling your order",
+};
 export function ToolTrace({ events = [] }) {
+  if (!events.length) return null;
   return (
-    <details
-      className="tool-trace"
-      open={events.some((e) => e.status === "running")}
-    >
+    <details className="tool-trace" open={events.some(e => e.status === "running")}>
       <summary className="flex items-center gap-2 cursor-pointer text-xs">
         <span className="status-dot" />
-        <span>Genie’s activity</span>
-        <span className="text-muted-foreground ml-auto">
-          {events.length ? `${events.length} actions` : "No actions yet"}
-        </span>
+        <span>What Genie is doing</span>
+        <span className="text-muted-foreground ml-auto">{events.some(e => e.status === "running") ? "Working on it…" : "Activity complete"}</span>
         <ChevronDown size={13} />
       </summary>
       <ol className="mt-4 space-y-3">
-        {events.length ? (
-          events.map((e) => (
-            <li key={e.id} className="flex gap-2 text-xs">
-              {e.status === "success" ? (
-                <CheckCircle2 size={14} />
-              ) : (
-                <Circle size={14} />
-              )}
-              <div>
-                <strong>{e.name}</strong>
-                <p className="text-muted-foreground mt-1">
-                  {e.summary} {e.latencyMs != null && `· ${e.latencyMs} ms`}
-                </p>
-                <p className="mt-1">{e.status}</p>
-              </div>
-            </li>
-          ))
-        ) : (
-          <li className="text-xs text-muted-foreground">
-            Real actions will appear here when Genie works on your request.
+        {events.map(e => (
+          <li key={e.id} className="flex gap-2 text-xs">
+            {e.status === "success" ? <CheckCircle2 size={14} /> : <Circle size={14} />}
+            <div>
+              <strong>{toolLabels[e.name] || "Checking your request"}</strong>
+              <p className="text-muted-foreground mt-1">{e.status === "success" ? "Done" : e.status === "running" ? "In progress" : "Couldn’t complete"}</p>
+            </div>
           </li>
-        )}
+        ))}
       </ol>
+      <details className="mt-3 text-xs text-muted-foreground">
+        <summary>Technical details</summary>
+        <ol className="mt-2 space-y-2">{events.map(e => <li key={e.id}><code>{e.name}</code> · {e.status}{e.latencyMs != null && ` · ${e.latencyMs} ms`}<p>{e.summary}</p></li>)}</ol>
+      </details>
     </details>
   );
 }
@@ -439,7 +436,9 @@ export function Composer({
 }
 // Render the small Markdown subset used by food recommendations as React nodes.
 function MessageText({ text }) {
-  const lines = text.split('\n');
+  // Older saved order responses used an implementation-style arrow timeline.
+  const cleanText = text.replace(/\s*Timeline:\s*(?:PLACED|ACCEPTED|PREPARING|OUT_FOR_DELIVERY|DELIVERED|CANCELLED)(?:\s*\(upcoming\))?(?:\s*→\s*(?:PLACED|ACCEPTED|PREPARING|OUT_FOR_DELIVERY|DELIVERED|CANCELLED)(?:\s*\(upcoming\))?)*\.?/g, ' See Your orders for delivery progress.');
+  const lines = cleanText.split('\n');
   const inline = value => value.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map((part, i) =>
     part.startsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> :
     part.startsWith('\x60') ? <code key={i}>{part.slice(1, -1)}</code> : part);
@@ -545,7 +544,7 @@ export function WorkspaceShell({ data = null }) {
   const submit = async (text) => {
     if ((!connected && !model.recommendationEnabled) || !actions.sendMessage) {
       setNotice(
-        "Your assistant service is not connected. Connect your service to start a conversation.",
+        "Genie is temporarily unavailable. Please try again shortly.",
       );
       return;
     }
@@ -600,11 +599,7 @@ export function WorkspaceShell({ data = null }) {
             <div className="chat-inner">
               <div className="preview-label">
                 <span className="status-dot" />
-                {connected
-                  ? (model.mode ? "Connected ? " + model.mode : "Connected to your service")
-                  : model.recommendationEnabled
-                    ? "AI FOOD IDEAS · COMMERCE NOT CONNECTED"
-                    : "SERVICE NOT CONNECTED"}
+                {connected ? "Ready to help you order" : model.recommendationEnabled ? "Ready to find food ideas" : "Genie is getting ready"}
               </div>
               <StateNotice
                 state={online ? status : "offline"}

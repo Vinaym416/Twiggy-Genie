@@ -53,7 +53,7 @@ export function StateNotice({ state, message, onRetry }) {
     expired: "Your session expired. Sign in to continue.",
     error: "Could not connect. Please try again.",
     stale: "This preview is no longer current. Request a new review.",
-    waking: "The service is waking up. Please try again shortly.",
+    waking: "Genie is getting ready. Please try again shortly.",
   };
   return (
     <div className="notice" role={state === "loading" ? "status" : "alert"}>

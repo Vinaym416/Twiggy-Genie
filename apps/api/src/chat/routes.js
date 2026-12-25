@@ -65,7 +65,7 @@ function safeStreamError(err) {
   return { code, message };
 }
 
-export function createChatRouter({ service, requireAuth } = {}) {
+export function createChatRouter({ service, requireAuth, authService } = {}) {
   if (!service) throw new TypeError('service is required');
   if (typeof requireAuth !== 'function') {
     throw new TypeError('requireAuth is required');
@@ -74,9 +74,11 @@ export function createChatRouter({ service, requireAuth } = {}) {
 
   router.post('/api/chat', requireAuth, async (req, res) => {
     const data = validateChatBody(req.body);
-    const token = bearerToken(req);
+    const internal = req.auth.cookieAuth ? await authService.createMcpToken(req.auth.session) : null;
+    const token = internal?.token || bearerToken(req);
     const controller = new AbortController();
     let started = false;
+    let completed = false;
     let streamClosed = false;
     let lastTurnId = null;
 
@@ -86,7 +88,7 @@ export function createChatRouter({ service, requireAuth } = {}) {
         started = true;
         res.status(200);
         res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
         res.setHeader('X-Accel-Buffering', 'no');
         if (typeof res.flushHeaders === 'function') res.flushHeaders();
       }
@@ -116,7 +118,7 @@ export function createChatRouter({ service, requireAuth } = {}) {
         onEvent: writeEvent,
         signal: controller.signal,
       });
-      if (!res.writableEnded) res.end();
+      completed = true;
     } catch (err) {
       if (!started) {
         // Authentication, validation, ownership and busy-turn errors are
@@ -132,9 +134,11 @@ export function createChatRouter({ service, requireAuth } = {}) {
         code: safe.code,
         message: safe.message,
       });
-      if (!res.writableEnded) res.end();
     } finally {
       res.off('close', onClose);
+      // The short-lived credential is invalidated before closing a successful stream.
+      if (internal) await authService.logout(internal.id).catch(() => {});
+      if ((started || completed) && !res.writableEnded) res.end();
     }
   });
 
@@ -212,7 +216,7 @@ export function createOrderEventsRouter({
 
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();

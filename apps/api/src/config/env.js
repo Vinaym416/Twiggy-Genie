@@ -32,6 +32,7 @@ export const envSchema = z
     // Optional; when omitted it is derived from PORT below.
     MCP_INTERNAL_URL: optionalUrl,
     TOKEN_TTL_HOURS: z.coerce.number().int().positive().default(24),
+    WEB_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(168),
     MODEL_MODE: z.enum(['rules', 'llm']).default('rules'),
     MODEL_BASE_URL: optionalUrl,
     MODEL_NAME: z.string().trim().default(''),

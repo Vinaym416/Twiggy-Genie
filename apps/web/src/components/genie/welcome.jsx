@@ -132,7 +132,7 @@ export function WelcomePage() {
           <p>Bengaluru · Mumbai · Delhi · Hyderabad · Chennai · Pune</p>
         </div>
       </main>
-      <footer className="welcome-footer"><Link to="/connect">MCP setup</Link>
+      <footer className="welcome-footer"><Link to="/connect">Connect your assistant</Link>
         <span>Good food. Just ask.</span>
       </footer>
     </div>

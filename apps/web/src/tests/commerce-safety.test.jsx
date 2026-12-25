@@ -52,3 +52,18 @@ describe('account dropdown', () => {
   expect(logout).toHaveBeenCalledTimes(1);
  });
 });
+
+
+it('shows upcoming delivery stages without claiming they are completed', () => {
+  render(<TrackingTimeline order={{id:'test-order',placedAt:'2026-12-25T01:00:00Z',status:'ACCEPTED',timeline:[
+    {status:'PLACED',completed:true,at:'2026-12-25T01:00:00Z'},
+    {status:'ACCEPTED',completed:true,at:'2026-12-25T01:01:00Z'},
+    {status:'PREPARING',completed:false},
+    {status:'OUT_FOR_DELIVERY',completed:false},
+    {status:'DELIVERED',completed:false}
+  ]}}/>);
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow','2');
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax','5');
+  expect(screen.getAllByText('Upcoming')).toHaveLength(3);
+  expect(screen.getByText('On the way')).toBeVisible();
+});

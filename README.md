@@ -55,7 +55,8 @@ Copy-Item .env.example apps/api/.env   # then fill in real local values
 | `LOG_LEVEL` | `info` | Pino log level; secrets are redacted |
 | `WEB_ORIGIN` | `http://localhost:5173` | Allowed browser `Origin` for MCP requests |
 | `MCP_INTERNAL_URL` | derived | Agent-to-MCP endpoint; defaults to `http://127.0.0.1:<PORT>/mcp` |
-| `TOKEN_TTL_HOURS` | `24` | Session token lifetime |
+| `TOKEN_TTL_HOURS` | `24` | Programmatic/evaluation bearer session lifetime |
+| `WEB_SESSION_TTL_HOURS` | `168` | Browser session lifetime (7 days, configurable 1–168) |
 | `MODEL_MODE` | `rules` | `rules` makes zero provider calls; `llm` enables the free-provider adapter |
 | `MODEL_BASE_URL` | empty | Allowlisted free-provider base URL (see below) |
 | `MODEL_NAME` | empty | Provider model identifier |
@@ -100,7 +101,7 @@ npm run test:web
 npm run build
 ```
 
-For the Render web service, set the repository-root build command to `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build`, start command `npm start`, and health path `/health`. The existing Neon database should not be reset or reseeded on every deploy. Express serves the built frontend from `apps/web/src/dist`. Do not set a frontend API URL for same-origin hosting; if using a separate frontend, set only its public API origin and configure the backend allowed web origin. The backend requires bearer authentication; MCP Inspector or the SDK can supply the Authorization header. ChatGPT/Claude connector compatibility is not claimed unless separately verified.
+For the Render web service, set the repository-root build command to `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build`, start command `npm start`, and health path `/health`. The existing Neon database should not be reset or reseeded on every deploy. Express serves the built frontend from `apps/web/src/dist`. Browser API calls always use the same-origin `/api` path. In the Vercel frontend root `apps/web/src`, `vercel.json` forwards API calls to Render before the SPA fallback. Set Render `WEB_ORIGIN=https://twiggy-genie-six-liard.vercel.app` (or include that exact origin in `WEB_ORIGINS`), and Vercel `MCP_URL=https://twiggy-genie-tvvg.onrender.com/mcp`. No frontend API origin or private key is needed. MCP Inspector or the SDK can supply a dedicated MCP bearer credential. ChatGPT/Claude connector compatibility is not claimed unless separately verified.
 
 ## Data and seeding
 
@@ -113,7 +114,7 @@ For the Render web service, set the repository-root build command to `npm ci && 
 
 ## API endpoints
 
-All `/api/*` routes except signup/login/eval-token require `Authorization: Bearer <token>`. Errors use `{ "error": { "code", "message" } }` JSON with safe messages.
+All `/api/*` routes except signup/login/eval-token require an authenticated session. Browser requests use a host-only HttpOnly, SameSite=Lax cookie (Secure over production HTTPS). Existing programmatic and evaluator clients may still use `Authorization: Bearer <token>`. Errors use `{ "error": { "code", "message" } }` JSON with safe messages.
 
 ### Health
 
@@ -123,10 +124,14 @@ All `/api/*` routes except signup/login/eval-token require `Authorization: Beare
 
 - `POST /api/auth/signup`
 - `POST /api/auth/login`
-- `POST /api/auth/logout`
+- `POST /api/auth/logout` - revoke current session and clear browser cookie
+- `GET /api/auth/session` - verify the browser cookie and return safe account/profile data
+- `POST /api/auth/mcp-token` - browser-only, issue a dedicated MCP-only bearer token (15 minutes maximum, revoked when the parent session ends)
 - `POST /api/eval/token` - create a synthetic user/session for local tests and evaluation
 - `GET /api/profile`
 - `PATCH /api/profile`
+
+The browser sends `X-Twiggy-Web: 1` on requests and the non-secret session ID in `X-Twiggy-Session` after sign-in. Cookie-backed mutations require an exact allowlisted Origin and the custom header; mismatched account/session IDs are rejected. Browser auth JSON never includes the login credential. Reloads verify the cookie, tabs synchronize sign-in/logout, and account switches clear prior state. The controller uses a separate short-lived MCP credential for each browser chat turn. The Connect page generates explicit MCP credentials on demand; they cannot authorize REST calls or substitute for the browser cookie. Existing evaluator token and eight-tool contracts are unchanged.
 
 ### Commerce
 
@@ -241,7 +246,7 @@ npx --yes @modelcontextprotocol/inspector --cli --server-url 'http://127.0.0.1:3
 
 ### `POST /api/chat`
 
-Requires `Authorization: Bearer <token>`. Request body:
+Requires a verified browser cookie session or programmatic `Authorization: Bearer <token>`. Request body:
 
 ```json
 {
@@ -357,7 +362,7 @@ The repository does not create, push or deploy cloud resources.
    - Start command: `npm start`.
    - Health check path: `/health`.
    - Do not pin `PORT`; the host injects it. Bind `HOST=0.0.0.0` and set `TRUST_PROXY=1` for one TLS-terminating proxy hop.
-   - Suggested environment: `DATABASE_URL=<cloud URL>`, `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `WEB_ORIGIN=https://<your-service-host>`, `TOKEN_TTL_HOURS=24`, `MODEL_MODE=rules`, plus `MODEL_*` only if configured. Optionally set `MCP_INTERNAL_URL`; when unset it derives from `PORT` (do not copy a local `http://127.0.0.1:3000/mcp` value).
+   - Suggested environment: `DATABASE_URL=<cloud URL>`, `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `WEB_ORIGIN=https://twiggy-genie-six-liard.vercel.app`, `TOKEN_TTL_HOURS=24`, `MODEL_MODE=rules`, plus `MODEL_*` only if configured. Optionally set `MCP_INTERNAL_URL`; when unset it derives from `PORT` (do not copy a local `http://127.0.0.1:3000/mcp` value).
    - Do not copy local `.env.example` values like `HOST=127.0.0.1` or `PORT=3000` into Render. After deploy, startup logs must show `"host":"0.0.0.0"` and the host-provided port. If logs show `no open ports detected on 0.0.0.0`, fix `HOST`/`PORT` in the environment settings and redeploy.
    - Never expose Prisma Studio publicly; never commit real secrets.
 4. **Verify from outside the host**:
@@ -376,15 +381,15 @@ The repository does not create, push or deploy cloud resources.
 
 | Requirement | Measured status |
 | --- | --- |
-| M1 Authentication | Signup, login, logout, persisted preferences, owned cart/order/conversation history, hashed passwords and revocable bearer sessions verified. |
+| M1 Authentication | Signup, login, logout, persisted preferences, owned cart/order/conversation history, hashed passwords, persistent secure browser cookies, CSRF checks and independent expiring MCP credentials verified locally. |
 | M2 Commerce | Catalogue filters, distance-based ETA, carts and simulated order lifecycle covered by integration tests. |
 | M3 Remote MCP | All eight exact typed tools; official SDK and Inspector verified previously. Fresh local standalone MCP acceptance passed all 8 sections. |
 | M4 Genie agent | Actual Groq 20B selected and added a catalogue dish; deterministic MCP quantity adjustment and less-spicy swap preserved exact quantity and cap, produced a fresh preview and placed one simulated order only after explicit yes. |
 | M5 Guardrails | Code-level diet/allergen, closed restaurant, hard budget, owner, expired/stale/replayed confirmation, >₹2,000 second approval and injected-description checks passed local tests. |
 | M6 Official intent evaluation | 40 attempted in rules mode, 35 strict passes, 5 strict failures, 0 errors and 0 detected constraint violations. Task success 87.5%; mean MCP calls 1.6; mean latency 119.3 ms; p95 201 ms; zero provider requests and ₹0 model cost for this rules-only run. |
 | Real model evidence | Earlier 8-case paced run: 6 passes, including 5 actual model-backed passes, 2 failures, stopped on rate limit. Latest targeted multi-turn regression: actual first draft used 2 provider requests (6,753 total tokens); explicit quantity, spice edit and approval used none. Full 25-case model-backed evaluation remains incomplete. Actual model billed cost not independently attested. |
-| Engineering | 140/140 backend tests, 43/43 frontend tests and successful production build. Public GitHub CI passed for commit eff5d21; current quantity edit fix remains local pending owner review and release. |
-| Public demo | Render health HTTP 200; root HTTP 404 when checked on 25 December. A separate public frontend and the final deployed revision still need verification. |
+| Engineering | 146/146 backend tests, 45/45 frontend tests and successful production build after session hardening and customer-language improvements. Public GitHub CI passed for commit eff5d21; new session changes are local pending owner review and release. |
+| Public demo | Prior deployment at [Vercel](https://twiggy-genie-six-liard.vercel.app/) and [Render MCP](https://twiggy-genie-tvvg.onrender.com/mcp) passed live browser and SDK smoke tests on 25 December. New session changes require redeploy and a fresh live test. |
 
 The rules-mode strict failures were cases 5, 15, 20, 29 and 34, with unavailable or infeasible exact matches; safe clarification/alternatives are deliberately not counted as successful orders. Do not invent menu items or weaken allergies to raise the score.
 

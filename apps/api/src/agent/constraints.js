@@ -48,6 +48,8 @@ const COMMON_ALLERGEN_WORDS = Object.freeze([
   'nuts',
   'peanut',
   'peanuts',
+  'moongfali',
+  'mungfali',
   'soy',
   'soya',
   'dairy',
@@ -103,6 +105,25 @@ const STOPWORDS = new Set([
   'haan',
   'have',
   'hey',
+  'hello',
+  'namaste',
+  'mujhe',
+  'chahiye',
+  'dikhao',
+  'batao',
+  'dijiye',
+  'dena',
+  'dalna',
+  'daalna',
+  'wala',
+  'wali',
+  'wale',
+  'mere',
+  'liye',
+  'hai',
+  'hona',
+  'mangwa',
+  'bina',
   'hi',
   'i',
   'in',
@@ -310,7 +331,7 @@ function parseAllergenNegations(text) {
   const found = [];
   const words = COMMON_ALLERGEN_WORDS.join('|');
   const negationPattern = new RegExp(
-    `\\b(?:no|without|avoid|excluding|exclude|free\\s+(?:of|from)|allergic\\s+to|allergy\\s+to)\\s+((?:(?:${words})[\\s,]*(?:and\\s+)?)+)`,
+    `\\b(?:no|without|bina|avoid|excluding|exclude|free\\s+(?:of|from)|allergic\\s+to|allergy\\s+to)\\s+((?:(?:${words})[\\s,]*(?:and\\s+)?)+)`,
     'gi'
   );
   for (const match of text.matchAll(negationPattern)) {
@@ -332,7 +353,7 @@ function parseAllergenNegations(text) {
   }
 
   for (const match of text.matchAll(
-    /\b([a-z]+)\s+allergy\b/gi
+    /\b([a-z]+)\s+(?:(?:se|ki)\s+)?allergy\b/gi
   )) {
     const canonical = normalizeAllergen(match[1]);
     if (canonical) found.push(canonical);
@@ -396,7 +417,11 @@ function parseQuantity(text) {
       : NUMBER_WORDS[token];
     if (Number.isInteger(value) && value >= 1 && value <= 50) return value;
   }
-  if (/\bdo\s+kar\s*do\b/i.test(text)) return 2;
+  const hindiAdjustment = text.trim().match(/^(ek|do|teen|chaar|\d{1,2})\s+kar\s*do[.!\s]*$/i);
+  if (hindiAdjustment) {
+    const value = NUMBER_WORDS[hindiAdjustment[1].toLowerCase()] ?? Number(hindiAdjustment[1]);
+    if (Number.isInteger(value) && value >= 1 && value <= 50) return value;
+  }
   return null;
 }
 
@@ -476,8 +501,9 @@ function extractRemainderQuery(text, constraints, unknownAllergens) {
     /\bdesserts?\b/gi,
     /\b(?:very\s+spicy|extra\s+spicy|too\s+spicy|bahut\s+teekha|thoda\s+aur\s+teekha|not\s+spicy|no\s+spice|without\s+spice|less\s+spicy|less\s+teekha|thoda\s+spicy|thoda\s+teekha|little\s+spicy|little\s+teekha|milder|mild|kam\s+teekha|medium\s+spic(?:e|y)|spicy|teekha|tikha|mirchi|hot)\b/gi,
     /\b(?:jain|jain\s+food|jain\s+only|eggetarian|eggitarian|egg\s+vegetarian|non[-\s]?vegetarian|non[-\s]?veg|vegetarian|pure\s+veg|veg\s+only|veg)\b/gi,
-    /\b(?:no|without|avoid|excluding|exclude|free\s+(?:of|from)|allergic\s+to|allergy\s+to)\s+(?:(?:gluten|wheat|tree\s*nut|tree\s*nuts|nut|nuts|peanut|peanuts|soy|soya|dairy|milk|egg|eggs|shellfish|shrimp|prawn|prawns)[\s,]*(?:and\s+)?)+/gi,
+    /\b(?:no|without|bina|avoid|excluding|exclude|free\s+(?:of|from)|allergic\s+to|allergy\s+to)\s+(?:(?:gluten|wheat|tree\s*nut|tree\s*nuts|nut|nuts|peanut|peanuts|moongfali|mungfali|soy|soya|dairy|milk|egg|eggs|shellfish|shrimp|prawn|prawns)[\s,]*(?:and\s+)?)+/gi,
     /\b[a-z]+\s+(?:nahi|nahin|nai|mat)\b/gi,
+    /\b[a-z]+\s+(?:(?:se|ki)\s+)?allergy\b/gi,
     /(?:under|below|less\s+than|max(?:imum)?(?:\s+budget)?|budget(?:\s+of)?|up\s*to|upto|within)\s*(?:₹|rs\.?|inr)?\s*\d{2,6}\b/gi,
     /(?:₹|rs\.?|inr)\s*\d{2,6}\b/gi,
     /\d{2,6}\s*(?:ke\s+andar|ke\s+andhar|se\s+kam|tak\s+budget|budget\s+mein|budget\s+me)\b/gi,
@@ -485,7 +511,8 @@ function extractRemainderQuery(text, constraints, unknownAllergens) {
     /\d{1,3}\s*(?:min|mins|minute|minutes)\s*(?:me|mein|tak|ke\s+andar)\b/gi,
     /\bmake\s+it\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b/gi,
     /\bset\s+(?:the\s+)?quantity\s*(?:to\s+)?(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b/gi,
-    /\bdo\s+kar\s*do\b/gi,
+    /\b(?:ek|do|teen|chaar|\d{1,2})\s+kar\s*do\b/gi,
+    /\b(?:ek|do|teen|chaar|one|two|three|four|\d{1,2})\s+(?:plates?|portions?|bowls?|servings?|items?|pcs|pieces?)\b/gi,
     /\b(?:for|order|add|get)\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\b/gi,
     new RegExp(`\\b(?:${KNOWN_CUISINES.join('|')})\\b`, 'gi'),
     /\b(?:bengaluru|bangalore|mumbai|delhi|hyderabad|chennai|pune)\b/gi,
@@ -544,6 +571,10 @@ export function extractConstraints(textInput) {
     ) {
       unknownAllergens.push(firstWord);
     }
+  }
+
+  for (const match of text.matchAll(/\b([a-z]+)\s+(?:se|ki)\s+allergy\b/gi)) {
+    if (!normalizeAllergen(match[1])) unknownAllergens.push(match[1].toLowerCase());
   }
 
   constraints.diet = diet;

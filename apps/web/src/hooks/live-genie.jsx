@@ -5,20 +5,74 @@ import { request, readEvents, basket, orderView, profileBody, isApproximateCityC
 
 export function LiveGenieProvider({ children }) {
   const [session, setSession] = useState(null);
+  const [checking, setChecking] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
   const [authError, setAuthError] = useState("");
   const [busy, setBusy] = useState(false);
   const loginLock = useRef(false);
+  const revision = useRef(0);
+  const channel = useRef(null);
+
+  async function verifySession({ hide = false, message = '' } = {}) {
+    const current = ++revision.current;
+    if (hide) setChecking(true);
+    try {
+      const result = await request("/auth/session");
+      if (revision.current !== current) return false;
+      setSession(result);
+      setUnavailable(false);
+      setAuthError("");
+      setChecking(false);
+      return true;
+    } catch (e) {
+      if (revision.current !== current) return false;
+      setSession(null);
+      setUnavailable(e.status !== 401);
+      setAuthError(e.status === 401 ? message : "Could not check your session. Please retry.");
+      setChecking(false);
+      return false;
+    }
+  }
+
+  useEffect(() => {
+    verifySession({ hide: true });
+    const sync = () => { if (!loginLock.current) verifySession({ hide: true }); };
+    const focus = () => { if (!loginLock.current) verifySession(); };
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel.current = new BroadcastChannel('twiggy-auth');
+      channel.current.onmessage = sync;
+    }
+    window.addEventListener('focus', focus);
+    window.addEventListener('pageshow', focus);
+    return () => {
+      revision.current++;
+      channel.current?.close();
+      channel.current = null;
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('pageshow', focus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session?.expiresAt) return;
+    const delay = Math.max(1000, new Date(session.expiresAt).getTime() - Date.now());
+    const timer = setTimeout(() => verifySession({ hide: true, message: "Session expired. Please sign in again." }), delay + 100);
+    return () => clearTimeout(timer);
+  }, [session?.expiresAt, session?.sessionId]);
+
   async function enter(path, credentials, preferences) {
     if (loginLock.current) return false;
     loginLock.current = true;
+    revision.current++;
     setBusy(true);
     setAuthError("");
     try {
-      const result = await request("/auth/" + path, {
+      await request("/auth/" + path, {
         body: { ...credentials, ...(preferences && { profile: profileBody(preferences) }) },
       });
-      setSession({ ...result, email: credentials.email.trim().toLowerCase() });
-      return true;
+      const valid = await verifySession({ message: "Sign-in could not be verified. Please try again." });
+      channel.current?.postMessage('changed');
+      return valid;
     } catch (e) {
       setAuthError(e.message);
       return false;
@@ -27,27 +81,35 @@ export function LiveGenieProvider({ children }) {
       setBusy(false);
     }
   }
-  if (session)
+
+  function signedOut() {
+    revision.current++;
+    setSession(null);
+    setUnavailable(false);
+    setAuthError("");
+    setChecking(false);
+    channel.current?.postMessage('changed');
+  }
+  if (session && !checking)
     return (
       <SignedIn
+        key={session.sessionId}
         session={session}
-        end={(message) => {
-          setSession(null);
-          setAuthError(message);
-        }}
+        end={signedOut}
+        recheck={() => verifySession({ hide: true, message: "Session expired. Please sign in again." })}
       >
         {children}
       </SignedIn>
     );
-  const actions = { login: (d) => enter("login", d), signup: (d, p) => enter("signup", d, p) };
+  const actions = { login: (d) => enter("login", d), signup: (d, p) => enter("signup", d, p), retrySession: () => verifySession({ hide: true }) };
   return (
-    <GenieContext.Provider value={{ auth: { status: "anonymous" }, actions, busy, authError }}>
+    <GenieContext.Provider value={{ auth: { status: checking ? "loading" : unavailable ? "unavailable" : "anonymous" }, actions, busy, authError }}>
       {children}
     </GenieContext.Provider>
   );
 }
 
-function SignedIn({ session, end, children }) {
+function SignedIn({ session, end, recheck, children }) {
   const navigate = useNavigate();
   const [profile, setProfile] = useState(session.profile);
   const [cart, setCart] = useState(null),
@@ -68,9 +130,9 @@ function SignedIn({ session, end, children }) {
   const call = async (path, options = {}) => {
     const signal = options.signal || lifetime.current.signal;
     try {
-      return await request(path, { token: session.token, ...options, signal });
+      return await request(path, { sessionId: session.sessionId, ...options, signal });
     } catch (e) {
-      if (e.status === 401 && !signal.aborted) end("Session expired. Please sign in again.");
+      if (e.status === 401 && !signal.aborted) recheck();
       throw e;
     }
   };
@@ -128,7 +190,7 @@ function SignedIn({ session, end, children }) {
       )
       .catch(() => {});
     return () => controller.abort();
-  }, [session.token]);
+  }, [session.sessionId]);
   useEffect(() => {
     if (!order?.id || ["CANCELLED", "DELIVERED"].includes(order.status)) return;
     const controller = new AbortController();
@@ -237,7 +299,7 @@ function SignedIn({ session, end, children }) {
           if (e.code === "PENDING_CONFIRMATION_INVALIDATED") {
             invalidatedPreview = e.message || "";
           } else if (e.code === "MODEL_FALLBACK") {
-            addMessage({ role: "assistant", text: "AI is temporarily unavailable. Using verified catalogue results instead." });
+            addMessage({ role: "assistant", text: "Genie is having a little trouble right now, but I can still check the available dishes for you." });
           } else if (e.message && e.code !== "CONTROLLER_PREVIEW") {
             addMessage({ role: "assistant", text: e.message });
           }
@@ -305,7 +367,7 @@ function SignedIn({ session, end, children }) {
     approvePreview: ({ approvalId, stage }) =>
       run(async () => {
         if (approvalId !== preview?.approvalId) throw new Error("Request a fresh review.");
-        await chat(stage === "RECONFIRM_REQUIRED" ? "confirm order" : "approve order", approvalId);
+        await chat(stage === "RECONFIRM_REQUIRED" ? "Confirm order" : "Approve order", approvalId);
       }),
     changePreview: () => {
       conversation.current = null;
@@ -365,7 +427,7 @@ function SignedIn({ session, end, children }) {
         await call("/auth/logout", { method: "POST" });
         end("");
       }),
-    copyToken: () => navigator.clipboard.writeText(session.token),
+    createMcpToken: () => call("/auth/mcp-token", { method: "POST" }),
   };
   return (
     <GenieContext.Provider
@@ -377,7 +439,7 @@ function SignedIn({ session, end, children }) {
           longitude: profile.lng,
           approximateCityCenter: isApproximateCityCenter(profile),
         },
-        auth: { status: "authenticated", user: { email: session.email } },
+        auth: { status: "authenticated", user: session.user },
         busy,
         connected: true,
         cart,

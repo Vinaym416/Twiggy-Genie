@@ -366,39 +366,62 @@ export function CheckoutPreview({
     </section>
   );
 }
+export const orderStatusLabel = status => ({
+  PLACED: "Order received",
+  ACCEPTED: "Restaurant accepted",
+  PREPARING: "Preparing your food",
+  OUT_FOR_DELIVERY: "On the way",
+  DELIVERED: "Delivered",
+  CANCELLED: "Cancelled",
+})[status] || "Awaiting update";
+
 export function TrackingTimeline({ order, onCancel, reconnecting }) {
   if (!order?.id || !order.placedAt) return null;
+  const steps = order.timeline?.length ? order.timeline : order.events || [];
+  const cancelled = order.status === "CANCELLED";
+  const completed = steps.filter(step => step.completed !== false).length;
+  const progress = steps.length ? Math.round(100 * completed / steps.length) : 0;
   return (
-    <section className="surface p-5">
-      <h3 className="font-semibold">Order {order.id}</h3>
-      <p className="text-sm mt-1">{order.status}</p>
-      {reconnecting && (
-        <p role="status" className="text-xs mt-2">
-          Reconnecting to live updates…
-        </p>
+    <section className="surface p-5 order-tracking" aria-label="Order progress">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-xs text-muted-foreground">Your order</p>
+          <h3 className="font-semibold text-lg">{order.title || "Order update"}</h3>
+          <p className="text-sm mt-1">{orderStatusLabel(order.status)}</p>
+        </div>
+        {Number.isFinite(order.total) && <strong>{formatINR(order.total)}</strong>}
+      </div>
+      {!cancelled && steps.length > 0 && (
+        <div className="order-progress" role="progressbar" aria-label="Order progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={completed} aria-valuetext={orderStatusLabel(order.status)}>
+          <div className="order-progress-fill" style={{ width: progress + "%" }} />
+        </div>
       )}
-      <ol className="mt-4 space-y-4">
-        {order.events.map((e, n) => (
-          <li className="flex gap-3" key={`${e.status}-${n}`}>
-            <span className="step-dot">
-              <Check size={13} />
-            </span>
-            <div>
-              <p className="text-sm font-medium">{e.label}</p>
-              <p className="text-xs text-muted-foreground">{e.time}</p>
-            </div>
-          </li>
-        ))}
+      {reconnecting && <p role="status" className="text-xs mt-2">Updating your order status…</p>}
+      {cancelled && <p className="notice mt-3">This order was cancelled.</p>}
+      <ol className="order-steps">
+        {steps.map((step, index) => {
+          const done = step.completed !== false;
+          const current = order.status === step.status;
+          return (
+            <li className={done ? "order-step done" : "order-step pending"} key={step.status + '-' + index} aria-current={current ? "step" : undefined}>
+              <span className="order-step-marker" aria-hidden="true">{done ? (step.status === "CANCELLED" ? <X size={13} /> : <Check size={13} />) : <span>{index + 1}</span>}</span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{orderStatusLabel(step.status)}</p>
+                <p className="text-xs text-muted-foreground">
+                  {done ? (step.time || (step.at ? new Date(step.at).toLocaleTimeString("en-IN", { hour: 'numeric', minute: '2-digit' }) : "Completed")) : "Upcoming"}
+                </p>
+              </div>
+              {current && <span className="order-current-label">Current</span>}
+            </li>
+          );
+        })}
       </ol>
+      <details className="text-xs text-muted-foreground mt-4">
+        <summary>Order reference</summary>
+        <p className="break-all mt-1">{order.id}</p>
+      </details>
       {order.canCancel && (
-        <Button
-          variant="outline"
-          className="mt-4"
-          disabled={!onCancel}
-          onClick={() => onCancel(order.id)}
-        >
-          Cancel order
-        </Button>
+        <Button variant="outline" className="mt-4" disabled={!onCancel} onClick={() => onCancel(order.id)}>Cancel order</Button>
       )}
     </section>
   );

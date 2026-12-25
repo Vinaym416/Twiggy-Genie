@@ -14,3 +14,13 @@ describe('service-owned session navigation', () => {
  it('allows login again only once the service clears the session', () => {model.auth={status:'authenticated',user:{id:'service-user'}};const view=render(<SessionBoundary mode="guest"><p>Login screen</p></SessionBoundary>);model.auth={status:'anonymous',user:null};view.rerender(<SessionBoundary mode="guest"><p>Login screen</p></SessionBoundary>);expect(screen.getByText('Login screen')).toBeVisible();});
  it('never displays private content while a session is being checked', () => {model.auth={status:'loading',user:null};render(<SessionBoundary><p>Private dashboard</p></SessionBoundary>);expect(screen.queryByText('Private dashboard')).toBeNull();expect(screen.getByRole('status')).toHaveTextContent('Checking your account');});
 });
+
+it('keeps private content hidden on temporary session-service failure without forcing logout', () => {
+  model.auth={status:'unavailable',user:null};
+  model.actions={retrySession:vi.fn()};
+  model.authError='Could not check your session.';
+  render(<SessionBoundary><p>Private dashboard</p></SessionBoundary>);
+  expect(screen.queryByText('Private dashboard')).toBeNull();
+  expect(screen.queryByText('Redirect to /login')).toBeNull();
+  expect(screen.getByRole('button',{name:'Try again'})).toBeVisible();
+});

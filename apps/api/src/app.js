@@ -6,7 +6,7 @@ import { resolveWebOrigins } from './config/env.js';
 import { prisma } from './db/client.js';
 import { HttpError, errorBody } from './auth/errors.js';
 import { createAuthService } from './auth/service.js';
-import { createRequireAuth } from './auth/middleware.js';
+import { createRequireAuth, browserToken } from './auth/middleware.js';
 import { createAuthRouter } from './auth/routes.js';
 import { createCommerceService } from './commerce/service.js';
 import { createCommerceRouter } from './commerce/routes.js';
@@ -48,7 +48,7 @@ export function createApp({
       if (webOrigins.includes(origin)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Accept, Authorization, Content-Type');
+        res.setHeader('Access-Control-Allow-Headers', 'Accept, Authorization, Content-Type, X-Twiggy-Web, X-Twiggy-Session');
       }
     }
     if (
@@ -60,6 +60,16 @@ export function createApp({
       return res
         .status(403)
         .json(errorBody(403, 'INVALID_ORIGIN', 'Invalid request origin'));
+    }
+    // Cookie requests are first-party through Vite/Vercel. All mutations
+    // require both an exact trusted Origin and a non-simple custom header.
+    if (req.path.startsWith('/api')) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+          (browserToken(req) || req.get('X-Twiggy-Web') === '1') &&
+          (!webOrigins.includes(origin) || req.get('X-Twiggy-Web') !== '1')) {
+        return res.status(403).json(errorBody(403, 'CSRF_REJECTED', 'Invalid browser request'));
+      }
     }
     if (req.method === 'OPTIONS') {
       return res.sendStatus(origin && !webOrigins.includes(origin) ? 403 : 204);
@@ -105,7 +115,7 @@ export function createApp({
   };
   const limiterDefaults = { windowMs: 15 * 60 * 1000, standardHeaders: 'draft-8', legacyHeaders: false, handler: limited };
   const publicAuthPath = req => ['/api/auth/signup', '/api/auth/login', '/api/eval/token'].includes(req.path);
-  const hasBearer = req => /^Bearer\s+\S+$/i.test(req.get('Authorization') || '');
+  const hasBearer = req => /^Bearer\s+\S+$/i.test(req.get('Authorization') || '') || Boolean(browserToken(req));
   app.use(rateLimit({ ...limiterDefaults, limit: 100, skip: req => hasBearer(req) && !publicAuthPath(req) }));
   app.use(rateLimit({ ...limiterDefaults, limit: 1500, skip: req => !hasBearer(req) || publicAuthPath(req) }));
   const verifiedUserLimiter = rateLimit({ ...limiterDefaults, limit: 100, keyGenerator: req => req.auth.user.id });
@@ -134,7 +144,7 @@ export function createApp({
     if (err) return next(err);
     return verifiedUserLimiter(req, res, next);
   });
-  app.use(createAuthRouter({ service: authService, requireAuth }));
+  app.use(createAuthRouter({ service: authService, requireAuth, config }));
 
   const commerceService = createCommerceService({ db, now });
   app.use(createCommerceRouter({ service: commerceService, requireAuth }));
@@ -146,7 +156,7 @@ export function createApp({
     orderHistory: (userId) => commerceService.listOrders(userId),
     orderDetails: (userId, orderId) => commerceService.getOrder(userId, orderId),
   });
-  app.use(createChatRouter({ service: agentService, requireAuth }));
+  app.use(createChatRouter({ service: agentService, requireAuth, authService }));
   app.use(
     createOrderEventsRouter({
       service: commerceService,

@@ -70,7 +70,7 @@ export function ConnectInstructions({ appName = "Twiggy Genie", mcpUrl }) {
     () => setOriginUrl(new URL("/mcp", window.location.origin).toString()),
     [],
   );
-  const url = mcpUrl || import.meta.env.MCP_URL || originUrl;
+  const url = mcpUrl || (import.meta.env.DEV ? originUrl : import.meta.env.MCP_URL || originUrl);
   const slug = serverSlug(appName);
   const command = `claude mcp add --scope user --transport http ${slug} ${shellQuote(url)}`;
   const claude = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${encodeURIComponent(appName)}&connectorUrl=${encodeURIComponent(url)}`;
@@ -224,6 +224,7 @@ export function ConnectInstructions({ appName = "Twiggy Genie", mcpUrl }) {
 export function ConnectPage() {
   const data = useGenie();
   const [notice,setNotice]=useState("");
+  const [credential,setCredential]=useState(null);
   return (
     <AppFrame current="connect" data={data}>
       <main className="standard-page">
@@ -233,7 +234,23 @@ export function ConnectPage() {
           Connect your AI assistant to Twiggy Genie.
         </p>
         <ConnectInstructions />
-        <section className="surface p-5"><h2>MCP Inspector</h2><p>Select Streamable HTTP, paste the MCP URL above, and set the Authorization header to Bearer followed by your session token. Connect and select List Tools.</p>{data.actions?.copyToken ? <button className="btn btn-primary" onClick={async()=>{try{await data.actions.copyToken();setNotice("Session token copied.");}catch{setNotice("Clipboard unavailable. Allow clipboard access and retry.");}}}>Copy session token</button> : <a href="/login">Sign in to copy a session token</a>}<p role="status">{notice}</p></section>
+        <section className="surface p-5">
+          <h2>MCP Inspector</h2>
+          <p>Select Streamable HTTP, paste the MCP URL above, and set the Authorization header to Bearer followed by a dedicated MCP token. It expires after 15 minutes or when you sign out.</p>
+          {data.actions?.createMcpToken ? (
+            <button className="btn btn-primary" onClick={async () => {
+              setCredential(null);
+              try { setCredential(await data.actions.createMcpToken()); setNotice("MCP token generated."); }
+              catch (error) { setNotice(error.message); }
+            }}>Generate MCP token</button>
+          ) : <a href="/login">Sign in to generate an MCP token</a>}
+          {credential && <div className="url-box">
+            <code className="break-all">{credential.token}</code>
+            <CopyButton value={credential.token} label="Copy MCP token" />
+          </div>}
+          {credential && <p>Expires at {new Date(credential.expiresAt).toLocaleTimeString()}</p>}
+          <p role="status">{notice}</p>
+        </section>
       </main>
     </AppFrame>
   );

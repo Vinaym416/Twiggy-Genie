@@ -2114,3 +2114,28 @@ test('LLM draft uses deterministic absolute quantity and less-spicy replacement 
   assert.equal(adapter.calls.length, 1);
   assert.equal(await prisma.order.count(), 1);
 });
+
+
+test('plain greetings and Namaste respond naturally without model calls or order changes', async () => {
+  const user = await evalUser({ budget: 600 });
+  const service = createServiceWithHistory({config:{...baseConfig,MODEL_MODE:'llm'}});
+  const one = await service.runTurn({userId:user.userId,token:user.token,text:' hello'});
+  assert.match(one.message,/Hello!.*craving/i);
+  assert.equal(one.usage.tool_calls,0);
+  assert.equal(one.usage.provider_requests,0);
+  const two = await service.runTurn({userId:user.userId,token:user.token,conversationId:one.conversation_id,text:'Namaste'});
+  assert.match(two.message,/Namaste.*khaane/i);
+  assert.equal(two.usage.tool_calls,0);
+  assert.equal(await prisma.order.count(),0);
+});
+
+test('Hinglish budget, timing and translated peanut exclusion remain hard constraints', async () => {
+  const got = extractConstraints('Mujhe 300 ke andar veg dosa dikhao, moongfali nahi, 30 min mein');
+  assert.equal(got.constraints.maxTotal,300);
+  assert.equal(got.constraints.maxEta,30);
+  assert.equal(got.constraints.diet,'veg');
+  assert.deepEqual(got.constraints.excludedAllergens,['peanut']);
+  assert.equal(got.query,'dosa');
+  assert.equal(extractConstraints('2 kar do').constraints.quantity,2);
+  assert.ok(extractConstraints('mujhe sesame se allergy hai').unknownAllergens.includes('sesame'));
+});

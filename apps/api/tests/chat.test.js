@@ -346,8 +346,8 @@ test('POST /api/chat streams NDJSON preview and approval placement with zero mod
   );
   assert.match(placedText.text, /Order placed!/);
   assert.match(placedText.text, /cart has been cleared/i);
-  assert.match(placedText.text, /Timeline:/);
-  assert.match(placedText.text, /OUT_FOR_DELIVERY/);
+  assert.match(placedText.text, /order progress/i);
+  assert.doesNotMatch(placedText.text, /OUT_FOR_DELIVERY/);
   const approvalDone = approvalEvents.find((event) => event.type === 'done');
   assert.equal(approvalDone.outcome, 'order_placed');
   assert.equal(approvalDone.model_calls, 0);
@@ -768,7 +768,7 @@ test('POST /api/chat order events expose the status timeline for placement, trac
   const trackMessage = trackEvents.find(
     (event) => event.type === 'message_delta'
   );
-  assert.match(trackMessage.text, /Timeline:/);
+  assert.match(trackMessage.text, /order progress/i);
 
   const cancelRes = await postChat(
     { conversation_id: conversationId, text: 'cancel order' },
@@ -791,8 +791,8 @@ test('POST /api/chat order events expose the status timeline for placement, trac
   const cancelledMessage = cancelEvents.find(
     (event) => event.type === 'message_delta'
   );
-  assert.match(cancelledMessage.text, /CANCELLED/);
-  assert.match(cancelledMessage.text, /Timeline:/);
+  assert.match(cancelledMessage.text, /cancelled/i);
+  assert.match(cancelledMessage.text, /Your orders/i);
   const cancelDone = cancelEvents.find((event) => event.type === 'done');
   assert.equal(cancelDone.outcome, 'cancelled');
   assert.equal(cancelDone.model_calls, 0);
@@ -834,4 +834,34 @@ test('review existing cart uses one MCP preview and lists only owned conversatio
   const approve = await postChat({ conversation_id: id, text: 'yes', approval_id: preview.confirmation_id }, user.token);
   assert.ok((await approve.text()).includes('order_placed'));
   assert.equal(await prisma.order.count(), 1);
+});
+
+
+test('browser-cookie chat uses a separate revocable internal MCP credential to preview and approve', async () => {
+  const origin = new URL(config.WEB_ORIGIN).origin;
+  const signup = await fetch(baseUrl + '/api/auth/signup', {
+    method: 'POST', headers: { Origin: origin, 'X-Twiggy-Web': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'cookie-chat@example.test', password: 'QA-only-cookie-password',
+      profile: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 600,
+        address: 'Synthetic QA address', lat: 12.9716, lng: 77.5946 } }),
+  });
+  assert.equal(signup.status, 201, await signup.clone().text());
+  const session = await signup.json();
+  const headers = { Origin: origin, Cookie: signup.headers.get('set-cookie').split(';')[0],
+    'X-Twiggy-Web': '1', 'X-Twiggy-Session': session.sessionId, 'Content-Type': 'application/json' };
+  const chat = body => fetch(baseUrl + '/api/chat', { method: 'POST', headers, body: JSON.stringify(body) });
+  const previewRes = await chat({ text: 'Order one Kadai Paneer D0604, budget 600 maximum, no peanuts' });
+  assert.equal(previewRes.status, 200);
+  const previewEvents = await readNdjson(previewRes);
+  const preview = previewEvents.find(e => e.type === 'preview');
+  assert.equal(preview.preview.total, 272);
+  assert.equal(await prisma.order.count({where:{userId:session.user.id}}), 0);
+  const approval = await chat({ text: 'approve order', approval_id: preview.preview.confirmation_id,
+    conversation_id: previewEvents.find(e=>e.type==='start').conversation_id });
+  assert.equal(approval.status, 200);
+  assert.ok((await readNdjson(approval)).some(e => e.type === 'order'));
+  assert.equal(await prisma.order.count({where:{userId:session.user.id}}), 1);
+  const sessions = await prisma.session.findMany({where:{userId:session.user.id}});
+  assert.equal(sessions.length, 3);
+  assert.equal(sessions.filter(s=>!s.revokedAt).length, 1);
 });

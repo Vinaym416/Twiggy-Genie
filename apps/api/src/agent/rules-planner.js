@@ -16,8 +16,14 @@ export function isUsualRequest(text) {
   return USUAL_PATTERN.test(String(text ?? ''));
 }
 
+export function isHinglish(text) {
+  return /\b(?:namaste|namaskar|kaise|kya|mujhe|chahiye|dikhao|batao|karo|kar\s*do|haan|han|nahi|nahin|bina|andar|mein|teekha|tikha|mirchi|mangwa|shukriya|moongfali|mungfali)\b/i.test(String(text ?? ''));
+}
+
 export function classifyIntent(text) {
   const value = String(text ?? '');
+  // Only complete social messages are greetings; "hello, order dosa" is not.
+  if (/^(?:(?:hi|hello|hey|hii+|namaste|namaskar|good\s+(?:morning|afternoon|evening))(?:[,\s]+(?:genie|there|ji))?|how\s+are\s+you|kaise\s+ho|kya\s+haal\s+hai)[.!?\s]*$/i.test(value.trim())) return 'greeting';
   if (/\b(?:cancel|stop\s+(?:the\s+)?order|stop\s+it)\b/i.test(value)) {
     return 'cancel';
   }
@@ -35,7 +41,7 @@ export function classifyIntent(text) {
     return 'usual';
   }
   if (
-    /\b(?:make\s+it|do\s+kar\s*do|change\s+(?:it\s+)?to|set\s+(?:the\s+)?quantity)\b/i.test(
+    /\b(?:make\s+it|(?:ek|do|teen|chaar|\d{1,2})\s+kar\s*do|change\s+(?:it\s+)?to|set\s+(?:the\s+)?quantity)\b/i.test(
       value
     )
   ) {
@@ -58,7 +64,7 @@ export function classifyIntent(text) {
   ) {
     return 'cart_edit';
   }
-  if (/\b(?:order|checkout|place|buy|get\s+me)\b/i.test(value)) {
+  if (/\b(?:order|checkout|place|buy|get\s+me|mangwa\s*do)\b/i.test(value)) {
     return 'order';
   }
   // A dish request with a serving count is an ordering request unless the
@@ -120,8 +126,8 @@ export function formatSearchResponse(payload, { intent = 'search' } = {}) {
   } for your current constraints:`;
   const suffix =
     intent === 'order'
-      ? 'I have not added anything to the cart or placed an order. Tell me which dish id to add, or ask for something different.'
-      : 'Prices are in INR and ETA is in minutes from the live tool result.';
+      ? 'Nothing has been ordered yet. Tell me which dish you’d like, or ask for something different.'
+      : 'Choose a dish you like, or tell me what else you’re craving.';
   return `${intro}\n${lines.join('\n')}\n${suffix}`;
 }
 
@@ -176,17 +182,15 @@ export function formatReconfirmResponse(payload) {
   )} This order total is above ₹2000, so a second explicit confirmation is required. Reply yes again (or confirm) to place the order. No order has been placed yet.`;
 }
 
-function formatTimelineSuffix(payload) {
-  if (!Array.isArray(payload?.timeline) || payload.timeline.length === 0) {
-    return '';
-  }
-  const stages = payload.timeline
-    .map((entry) => {
-      const status = typeof entry?.status === 'string' ? entry.status : 'UNKNOWN';
-      return `${status}${entry?.completed === true ? '' : ' (upcoming)'}`;
-    })
-    .join(' → ');
-  return ` Timeline: ${stages}.`;
+export function customerOrderStatus(status) {
+  return {
+    PLACED: 'Order received',
+    ACCEPTED: 'Restaurant accepted your order',
+    PREPARING: 'Your food is being prepared',
+    OUT_FOR_DELIVERY: 'On the way',
+    DELIVERED: 'Delivered',
+    CANCELLED: 'Cancelled',
+  }[status] || 'Status unavailable';
 }
 
 export function formatOrderResponse(payload, { cancelled = false } = {}) {
@@ -194,16 +198,14 @@ export function formatOrderResponse(payload, { cancelled = false } = {}) {
     return `I couldn't ${cancelled ? 'cancel' : 'look up'} that order: ${safeErrorText(payload)} No change was confirmed.`;
   }
   const status = payload.status ?? 'UNKNOWN';
-  const timeline = formatTimelineSuffix(payload);
+  const label = customerOrderStatus(status);
   if (cancelled) {
     if (status !== 'CANCELLED') {
-      return `That order could not be cancelled because its status is ${status}. No change was made.`;
+      return `This order cannot be cancelled right now. ${label}. No change was made.`;
     }
-    return `Order ${payload.order_id} is now CANCELLED. Total was ₹${payload.total}.${timeline}`;
+    return `Your order has been cancelled. Total was ₹${payload.total}. You can see the update in Your orders.`;
   }
-  return `Order ${payload.order_id} is ${status}. Total: ₹${payload.total}, ETA: ${
-    payload.eta_minutes ?? 'unknown'
-  } min.${timeline}`;
+  return `${label}. Total: ₹${payload.total}. ${payload.eta_minutes != null ? `Estimated delivery: ${payload.eta_minutes} min. ` : ''}See your order progress below.`;
 }
 
 function selectCandidateFromText(text, candidateIds) {

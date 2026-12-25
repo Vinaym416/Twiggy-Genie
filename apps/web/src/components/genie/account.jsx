@@ -18,7 +18,7 @@ import {
 import { Brand, Button, Field, StateNotice } from "./ui";
 import { AppFrame } from "./workspace";
 import { useGenie } from "@/hooks/genie-context";
-import { formatINR, TrackingTimeline } from "./commerce";
+import { formatINR, TrackingTimeline, orderStatusLabel } from "./commerce";
 export const CITIES = [
   "Bengaluru",
   "Mumbai",
@@ -85,7 +85,7 @@ export function ProfileSetup({
         };
         if (!onSubmit) {
           setNotice(
-            "Connect your profile endpoint to save these preferences. Nothing has been saved.",
+            "We couldn’t save your preferences right now. Please try again.",
           );
           return;
         }
@@ -243,7 +243,7 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
         const form = new FormData(e.currentTarget);
         if (!onSubmit) {
           setNotice(
-            "Account service is not connected. No account or session has been created.",
+            "We couldn’t open your account right now. Please try again.",
           );
           return;
         }
@@ -264,7 +264,7 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
         label="Password"
         hint={
           signup
-            ? "Use at least 8 characters. Your service validates the password."
+            ? "Use at least 8 characters for your password."
             : undefined
         }
       >
@@ -384,8 +384,7 @@ export function ProfileEditor({ profile, onSave, onLogout, busy, error }) {
       <div className="notice mb-7">
         <ShieldCheck size={18} />
         <span>
-          Changing preferences invalidates any pending checkout preview. You’ll
-          review a fresh order before approval.
+          If you change your preferences, we’ll ask you to review your cart again before ordering.
         </span>
       </div>
       <ProfileSetup
@@ -452,7 +451,7 @@ export function OrderHistory({
                 <strong>{formatINR(o.total)}</strong>
               </div>
               <p className="text-xs text-muted-foreground mt-2">
-                {o.date} · {o.status} · {o.id}
+                {o.date} · {orderStatusLabel(o.status)}
               </p>
               <p className="text-sm mt-4">{o.summary}</p>
               <div className="flex gap-3 mt-5">

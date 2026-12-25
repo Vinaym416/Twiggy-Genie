@@ -464,6 +464,38 @@
     @apply inline-flex items-center gap-1 text-[10px] bg-secondary rounded px-2 py-1;
   }
 
+  .order-progress {
+    @apply h-2 bg-secondary rounded-full overflow-hidden mt-4;
+  }
+  .order-progress-fill {
+    @apply h-full bg-primary rounded-full transition-all duration-500;
+  }
+  .order-steps {
+    @apply mt-4 space-y-0;
+  }
+  .order-step {
+    @apply relative flex items-start gap-3 min-h-14 pb-3;
+  }
+  .order-step:not(:last-child)::before {
+    content: "";
+    @apply absolute top-6 left-3 bottom-0 w-px bg-border;
+  }
+  .order-step.done:not(:last-child)::before {
+    @apply bg-primary/50;
+  }
+  .order-step-marker {
+    @apply z-10 flex size-6 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground border text-xs;
+  }
+  .order-step.done .order-step-marker {
+    @apply bg-primary text-primary-foreground border-primary;
+  }
+  .order-step.pending {
+    @apply text-muted-foreground;
+  }
+  .order-current-label {
+    @apply ml-auto rounded-full bg-secondary px-2 py-1 text-[10px] font-medium shrink-0;
+  }
+
   .step-dot {
     @apply flex w-6 h-6 items-center justify-center rounded-full bg-secondary;
   }

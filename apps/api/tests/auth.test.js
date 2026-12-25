@@ -491,3 +491,95 @@ test('database stores only hashed passwords and token digests', async () => {
     }
   }
 });
+
+
+const browserOrigin = new URL(config.WEB_ORIGIN).origin;
+function web(req, cookie, sessionId) {
+  req.set('Origin', browserOrigin).set('X-Twiggy-Web', '1');
+  if (cookie) req.set('Cookie', cookie);
+  if (sessionId) req.set('X-Twiggy-Session', sessionId);
+  return req;
+}
+function cookieFrom(result) {
+  return result.headers['set-cookie'][0].split(';')[0];
+}
+
+test('browser login creates a persistent HttpOnly Secure Lax cookie, never exposes the login token', async () => {
+  const productionApp = createApp({ db: prisma, config: { ...config, NODE_ENV: 'production' } });
+  const signup = await web(request(productionApp).post('/api/auth/signup')).send(signupPayload());
+  assert.equal(signup.status, 201, signup.text);
+  assert.equal(signup.body.token, undefined);
+  assert.equal(signup.body.user.email, 'demo@example.test');
+  const rawCookie = signup.headers['set-cookie'][0];
+  assert.match(rawCookie, /HttpOnly/i);
+  assert.match(rawCookie, /Secure/i);
+  assert.match(rawCookie, /SameSite=Lax/i);
+  assert.match(rawCookie, /Expires=/i);
+  assert.doesNotMatch(rawCookie, /Domain=/i);
+  const cookie = cookieFrom(signup);
+  const restored = await request(productionApp).get('/api/auth/session').set('Cookie', cookie);
+  assert.deepEqual(restored.body, signup.body);
+  assert.equal(restored.headers['cache-control'], 'no-store');
+  const copied = await request(productionApp).get('/api/profile').set('Authorization', 'Bearer ' + cookie.split('=')[1]);
+  assert.equal(copied.status, 401);
+  const csrf = await request(productionApp).patch('/api/profile').set('Cookie', cookie).send({ budget: 200 });
+  assert.equal(csrf.status, 403);
+  const invalidOrigin = await web(request(productionApp).patch('/api/profile'), cookie, signup.body.sessionId)
+    .set('Origin', 'https://attacker.example').send({ budget: 200 });
+  assert.equal(invalidOrigin.status, 403);
+  const valid = await web(request(productionApp).patch('/api/profile'), cookie, signup.body.sessionId).send({ budget: 650 });
+  assert.equal(valid.status, 200);
+  const afterReload = await request(productionApp).get('/api/auth/session').set('Cookie', cookie);
+  assert.equal(afterReload.body.profile.budget, 650);
+  const logout = await web(request(productionApp).post('/api/auth/logout'), cookie, signup.body.sessionId);
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers['set-cookie'][0], /twiggy_session=;/);
+  assert.equal((await request(productionApp).get('/api/auth/session').set('Cookie', cookie)).status, 401);
+});
+
+test('browser account switch invalidates prior session, blocks stale tabs and preserves isolation', async () => {
+  const a = await web(request(app).post('/api/auth/signup')).send(signupPayload({ email: 'a@example.test' }));
+  const b = await web(request(app).post('/api/auth/signup'), cookieFrom(a)).send(signupPayload({ email: 'b@example.test', profile: { budget: 800 } }));
+  assert.equal(b.status, 201, b.text);
+  assert.equal((await request(app).get('/api/auth/session').set('Cookie', cookieFrom(a))).status, 401);
+  const stale = await web(request(app).patch('/api/profile'), cookieFrom(b), a.body.sessionId).send({ budget: 999 });
+  assert.equal(stale.status, 401);
+  const current = await request(app).get('/api/auth/session').set('Cookie', cookieFrom(b));
+  assert.equal(current.body.user.email, 'b@example.test');
+  assert.equal(current.body.profile.budget, 800);
+});
+
+test('browser expiry and separate short-lived MCP credentials, including real SDK and parent revocation', async () => {
+  const { connectMcpClient } = await import('../src/mcp/client.js');
+  const { once } = await import('node:events');
+  let clock = new Date();
+  const clockApp = createApp({ db: prisma, config, now: () => clock });
+  const signup = await web(request(clockApp).post('/api/auth/signup')).send(signupPayload());
+  const cookie = cookieFrom(signup);
+  const mint = () => web(request(clockApp).post('/api/auth/mcp-token'), cookie, signup.body.sessionId);
+  const first = await mint();
+  assert.equal(first.status, 201, first.text);
+  assert.notEqual(first.body.token, cookie.split('=')[1]);
+  assert.equal(new Date(first.body.expiresAt).getTime() - clock.getTime(), 900000);
+  assert.equal((await request(clockApp).get('/api/profile').set('Authorization', 'Bearer ' + first.body.token)).status, 401);
+  assert.equal((await request(clockApp).post('/mcp').set('Cookie', cookie).send({})).status, 401);
+  const server = clockApp.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/mcp';
+  try {
+    const connection = await connectMcpClient({ url, token: first.body.token });
+    assert.equal((await connection.client.listTools()).tools.length, 8);
+    await connection.close();
+    clock = new Date(clock.getTime() + 900001);
+    await assert.rejects(connectMcpClient({url, token: first.body.token}));
+    assert.equal((await request(clockApp).get('/api/auth/session').set('Cookie', cookie)).status, 200);
+    const second = await mint();
+    await web(request(clockApp).post('/api/auth/logout'), cookie, signup.body.sessionId);
+    await assert.rejects(connectMcpClient({url, token: second.body.token}));
+    const login = await web(request(clockApp).post('/api/auth/login')).send({ email: 'demo@example.test', password: signupPayload().password });
+    clock = new Date(clock.getTime() + config.WEB_SESSION_TTL_HOURS * 3600000 + 1000);
+    assert.equal((await request(clockApp).get('/api/auth/session').set('Cookie', cookieFrom(login))).status, 401);
+  } finally {
+    await new Promise(resolve => { server.close(resolve); server.closeAllConnections?.(); });
+  }
+});

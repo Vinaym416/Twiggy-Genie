@@ -18,16 +18,18 @@ export function toSafeProfile(profile) {
 export function createAuthService({ db, config, now = () => new Date() }) {
   const sessionTtlMs = config.TOKEN_TTL_HOURS * 60 * 60 * 1000;
 
-  function buildTokenRecord() {
-    const token = generateToken();
+  function buildTokenRecord({ prefix = '', ttlMs = sessionTtlMs, deadline = Infinity } = {}) {
+    const token = prefix + generateToken();
     const tokenHash = hashToken(token);
-    const expiresAt = new Date(now().getTime() + sessionTtlMs);
+    const expiresAt = new Date(Math.min(now().getTime() + ttlMs, deadline));
     return { token, tokenHash, expiresAt };
   }
 
-  async function signup({ email, password, profile }) {
+  const browserOptions = { prefix: 'web_', ttlMs: config.WEB_SESSION_TTL_HOURS * 3600000 };
+
+  async function signup({ email, password, profile }, browser = false) {
     const passwordHash = await hashPassword(password);
-    const { token, tokenHash, expiresAt } = buildTokenRecord();
+    const { token, tokenHash, expiresAt } = buildTokenRecord(browser ? browserOptions : {});
 
     try {
       const user = await db.user.create({
@@ -71,7 +73,7 @@ export function createAuthService({ db, config, now = () => new Date() }) {
     }
   }
 
-  async function login({ email, password }) {
+  async function login({ email, password }, browser = false) {
     const user = await db.user.findUnique({
       where: { email },
       include: { profile: true },
@@ -90,7 +92,7 @@ export function createAuthService({ db, config, now = () => new Date() }) {
       throw new HttpError(404, 'NOT_FOUND', 'Profile not found');
     }
 
-    const { token, tokenHash, expiresAt } = buildTokenRecord();
+    const { token, tokenHash, expiresAt } = buildTokenRecord(browser ? browserOptions : {});
     await db.session.create({
       data: {
         userId: user.id,
@@ -110,6 +112,44 @@ export function createAuthService({ db, config, now = () => new Date() }) {
       where: { id: sessionId, revokedAt: null },
       data: { revokedAt: now() },
     });
+  }
+
+  function browserSession(session) {
+    return {
+      sessionId: session.id, expiresAt: session.expiresAt,
+      user: { id: session.user.id, email: session.user.email },
+      profile: toSafeProfile(session.user.profile),
+    };
+  }
+
+  async function getBrowserSession(token) {
+    const session = await db.session.findUnique({
+      where: { tokenHash: hashToken(token) },
+      include: { user: { include: { profile: true } } },
+    });
+    return session && browserSession(session);
+  }
+
+  async function revokeBrowserToken(token) {
+    if (!token?.startsWith('web_')) return;
+    await db.session.updateMany({
+      where: { tokenHash: hashToken(token), revokedAt: null },
+      data: { revokedAt: now() },
+    });
+  }
+
+  // Bind each MCP credential to its originating web session without changing
+  // the database schema. Revocation/expiry of the parent also invalidates it.
+  async function createMcpToken(parent) {
+    const { token, tokenHash, expiresAt } = buildTokenRecord({
+      prefix: 'mcp_' + parent.id + '_',
+      ttlMs: 15 * 60 * 1000,
+      deadline: parent.expiresAt.getTime(),
+    });
+    const session = await db.session.create({
+      data: { userId: parent.userId, tokenHash, expiresAt },
+    });
+    return { token, expiresAt, id: session.id };
   }
 
   async function createEvalToken({ diet, allergens, city, budget }) {
@@ -212,6 +252,10 @@ export function createAuthService({ db, config, now = () => new Date() }) {
     login,
     logout,
     createEvalToken,
+    browserSession,
+    getBrowserSession,
+    revokeBrowserToken,
+    createMcpToken,
     getProfile,
     updateProfile,
   };

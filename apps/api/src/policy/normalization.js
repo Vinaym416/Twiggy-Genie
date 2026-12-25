@@ -49,6 +49,8 @@ const ALLERGEN_ALIASES = {
   treenuts: 'tree_nut',
   peanut: 'peanut',
   peanuts: 'peanut',
+  moongfali: 'peanut',
+  mungfali: 'peanut',
   soy: 'soy',
   soya: 'soy',
   dairy: 'dairy',

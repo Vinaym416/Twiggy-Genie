@@ -8,12 +8,15 @@ function chunks(text) {
   }}));
 }
 describe('live API contracts',()=>{
-  it('sends requests to the configured API host',async()=>{
+  it('sends same-origin cookie requests with a CSRF header',async()=>{
     const fetchMock=vi.fn().mockResolvedValue(new Response('{}',{status:200,headers:{'Content-Type':'application/json'}}));
     vi.stubGlobal('fetch',fetchMock);
     try {
       await request('/auth/login',{body:{email:'demo@example.test',password:'test-password'}});
       expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/auth/login`);
+      expect(fetchMock.mock.calls[0][1].credentials).toBe('same-origin');
+      expect(fetchMock.mock.calls[0][1].headers['X-Twiggy-Web']).toBe('1');
+      expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }
