@@ -43,7 +43,7 @@ const emailSchema = z
   .string()
   .trim()
   .max(254)
-  .email()
+  .email('Enter a valid email address, such as name@example.com')
   .transform((value) => value.toLowerCase());
 
 export const signupSchema = z

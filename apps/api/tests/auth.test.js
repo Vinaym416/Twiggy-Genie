@@ -138,6 +138,10 @@ test('signup creates user/profile/cart/session and returns only safe fields', as
 test('signup validates email, password, profile fields, allergens and coordinates', async () => {
   const invalidCases = [
     { email: 'not-an-email' },
+    { email: 'name@example' },
+    { email: 'name@@example.com' },
+    { email: 'name@example..com' },
+    { email: 'name@example.c' },
     { password: 'short' },
     { profile: { address: '   ' } },
     { profile: { city: 'Atlantis' } },
@@ -146,6 +150,7 @@ test('signup validates email, password, profile fields, allergens and coordinate
     { profile: { budget: 0 } },
     { profile: { budget: -100 } },
     { profile: { budget: 12.5 } },
+    { profile: { budget: 1_000_001 } },
     { profile: { lat: 91 } },
     { profile: { lng: -181 } },
   ];

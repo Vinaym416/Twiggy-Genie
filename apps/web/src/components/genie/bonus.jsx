@@ -55,6 +55,8 @@ export function GroupOrderPanel({ actions, profile, busy }) {
   const [group,setGroup]=useState(null);
   const [budget,setBudget]=useState(profile?.budget || 500);
   const [restaurants,setRestaurants]=useState([]);
+  const [searchedBudget,setSearchedBudget]=useState(null);
+  const needsSearch=searchedBudget!==Number(budget);
   const [restaurant,setRestaurant]=useState("");
   const [query,setQuery]=useState("");
   const [error,setError]=useState("");
@@ -86,10 +88,11 @@ export function GroupOrderPanel({ actions, profile, busy }) {
   const loadRestaurants=()=>run(async()=>{
     if(!Number.isInteger(Number(budget)) || Number(budget)<1 || Number(budget)>1000000)throw new Error("Enter a valid group budget.");
     const response=await actions.groupRestaurants(Number(budget));
-    setRestaurants(response.restaurants);setRestaurant(response.restaurants[0]?.id || "");
+    setRestaurants(response.restaurants);setRestaurant(response.restaurants[0]?.id || "");setSearchedBudget(Number(budget));
     if(!response.restaurants.length)setNotice("No matching open restaurants within this budget.");
   });
   const create=()=>run(async()=>{
+    if(needsSearch || !restaurant)throw new Error("Find restaurants for your updated budget first.");
     const data=await actions.groupCreate({restaurant_id:restaurant,max_total:Number(budget)});
     setGroup(data);setToken(data.token);changeHash(data.token);setNotice("Group created. Share the link with friends.");
   });
@@ -97,7 +100,7 @@ export function GroupOrderPanel({ actions, profile, busy }) {
     try{accept(await actions.groupEdit({token,version:group.version,...data}));}
     catch(e){await actions.groupView(token).then(accept).catch(()=>{});throw e;}
   });
-  const leave=()=>{setToken("");setGroup(null);changeHash("");setRestaurants([]);setRestaurant("");setQuery("");setError("");setNotice("");setOpen(false);};
+  const leave=()=>{setToken("");setGroup(null);changeHash("");setRestaurants([]);setRestaurant("");setSearchedBudget(null);setQuery("");setError("");setNotice("");setOpen(false);};
   if(!actions.groupCreate)return null;
   const invite=token ? window.location.origin+"/genie#group="+token : "";
   const portions=group?.items.reduce((sum,item)=>sum+item.quantity,0) || 0;
@@ -129,10 +132,10 @@ export function GroupOrderPanel({ actions, profile, busy }) {
                 <div className="group-steps"><span><Wallet size={14}/> Set a budget</span><span><Utensils size={14}/> Choose a menu</span><span><Link2 size={14}/> Invite friends</span></div>
               </div>
               <div className="group-form-row">
-                <label className="group-field"><span>Group budget (INR)</span><input className="group-input" type="number" min="1" max="1000000" step="1" value={budget} onChange={e=>{setBudget(e.target.value);setRestaurants([]);setRestaurant("");}}/><small>Maximum total for everyone's choices</small></label>
+                <label className="group-field"><span>Group budget (INR)</span><input className="group-input" type="number" min="1" max="1000000" step="1" inputMode="numeric" value={budget} disabled={pending} onChange={e=>{setBudget(e.target.value);setError("");setNotice("");}}/><small>Maximum total for everyone's choices</small></label>
                 <Button type="button" variant="outline" className="group-find" disabled={pending || busy} onClick={loadRestaurants}><Search size={15}/> Find restaurants</Button>
               </div>
-              {!!restaurants.length && <label className="group-field"><span>Choose a restaurant</span><select aria-label="Group restaurant" className="group-input" value={restaurant} onChange={e=>setRestaurant(e.target.value)}>{restaurants.map(r=><option key={r.id} value={r.id}>{r.name} - {r.cuisine}</option>)}</select><small>{restaurants.length} open restaurants match your preferences</small></label>}
+              {!!restaurants.length && <label className="group-field"><span>Choose a restaurant</span><select aria-label="Group restaurant" className="group-input" value={restaurant} disabled={needsSearch || pending} onChange={e=>setRestaurant(e.target.value)}>{restaurants.map(r=><option key={r.id} value={r.id}>{r.name} - {r.cuisine}</option>)}</select><small>{needsSearch ? "Find restaurants again for your updated budget." : `${restaurants.length} open restaurants match your preferences`}</small></label>}
               <p className="group-help"><CheckCircle2 size={16}/> Everyone's dietary restrictions apply to the shared meal. Only the host can review and place the order.</p>
             </>}
             {token && group && <>
@@ -177,7 +180,7 @@ export function GroupOrderPanel({ actions, profile, busy }) {
             {token ? <>
               <button type="button" className="group-leave" disabled={pending} onClick={leave}>Leave group view</button>
               {group?.owner ? <div className="group-footer-actions"><Button type="button" variant="outline" disabled={pending} onClick={()=>run(async()=>{await actions.groupClose(token);leave();})}>Close group</Button><Button type="button" disabled={pending || busy || !group.can_import} onClick={()=>run(async()=>{await actions.groupImport({token,version:group.version});leave();setNotice("Choices added to your cart. Use Review order to confirm before placing.");})}><ShoppingBag size={16}/> Add group to my cart</Button></div> : group && <span className="group-guest-note">The host will review and approve the order.</span>}
-            </> : <><span className="group-guest-note">Your invitation expires after two hours.</span><Button type="button" disabled={pending || busy || !restaurant} onClick={create}>Create group order <ChevronRight size={16}/></Button></>}
+            </> : <><span className="group-guest-note">Your invitation expires after two hours.</span><Button type="button" disabled={pending || busy || needsSearch || !restaurant} onClick={create}>Create group order <ChevronRight size={16}/></Button></>}
           </footer>
         </Dialog.Content>
       </Dialog.Portal>

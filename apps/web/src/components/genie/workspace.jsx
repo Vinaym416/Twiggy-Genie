@@ -26,6 +26,7 @@ import {
 import {
   Sheet,
   SheetContent,
+  SheetTrigger,
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
@@ -215,7 +216,7 @@ export function AppFrame({ children, current = "genie", data }) {
   }[current] || { label: "Workspace", icon: Sparkles, subtitle: "Your personal food assistant" };
   const SectionIcon = section.icon;
   return (
-    <div className="app-frame">
+    <div className={`app-frame${current === "genie" ? " workspace-frame" : ""}`}>
       <div className="desktop-nav">
         <Sidebar
           current={current}
@@ -604,6 +605,7 @@ export function WorkspaceShell({ data = null }) {
               {profile?.city || "City not set"}
             </span>
           </header>
+          <div className={`chat-body${cartQuantity > 0 || model.cartState === "error" ? " has-mobile-cart" : ""}`}>
           <div className="chat-scroll">
             <div className="chat-inner">
               <div className="preview-label">
@@ -706,6 +708,23 @@ export function WorkspaceShell({ data = null }) {
               <ToolTrace events={tools} />
             </div>
           </div>
+            <Sheet open={cartOpen} onOpenChange={setCartOpen}>
+              {(cartQuantity > 0 || model.cartState === "error") && (
+                <SheetTrigger asChild>
+                  <button type="button" className="mobile-cart-button" aria-label={`Open cart, ${cartQuantity} ${cartQuantity === 1 ? "item" : "items"}`}>
+                    <ShoppingBag size={19} aria-hidden="true" />
+                    <span>{cartQuantity > 0 ? formatINR(cart.total) : "Cart"}</span>
+                    <span className="mobile-cart-count">{cartQuantity}</span>
+                  </button>
+                </SheetTrigger>
+              )}
+              <SheetContent side="bottom" className="mobile-cart-sheet rounded-t-3xl max-h-[85dvh] overflow-y-auto pt-10">
+                <SheetTitle className="sr-only">Your cart</SheetTitle>
+                <SheetDescription className="sr-only">Review your picks before approving an order</SheetDescription>
+                <LiveCart {...cartProps} />
+              </SheetContent>
+            </Sheet>
+          </div>
           <div className="composer-area">
             {notice && (
               <p role="status" className="notice">
@@ -730,25 +749,6 @@ export function WorkspaceShell({ data = null }) {
           <LiveCart {...cartProps} />
         </aside>
       </div>
-      <button className="mobile-cart-button" onClick={() => setCartOpen(true)}>
-        <ShoppingBag size={18} />
-        <span>Your cart · {cartQuantity} {cartQuantity === 1 ? 'item' : 'items'}</span>
-        <span className="ml-auto">
-          {cart ? formatINR(cart.total) : "View cart"}
-        </span>
-      </button>
-      <Sheet open={cartOpen} onOpenChange={setCartOpen}>
-        <SheetContent
-          side="bottom"
-          className="rounded-t-3xl max-h-[85dvh] overflow-y-auto"
-        >
-          <SheetTitle className="sr-only">Your cart</SheetTitle>
-          <SheetDescription className="sr-only">
-            Review your picks before approving an order
-          </SheetDescription>
-          <LiveCart {...cartProps} />
-        </SheetContent>
-      </Sheet>
     </AppFrame>
   );
 }

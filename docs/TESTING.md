@@ -99,7 +99,7 @@ For model-mode evidence, configure the server with the actual free provider and 
 
 The existing Render backend at https://twiggy-genie-tvvg.onrender.com returned /health 200, /mcp GET 405 (expected for stateless POST transport), /api/profile without auth 401, and / 404 because the hosted build has no compiled frontend. The local SPA is now production-buildable. When ready to publish, review and commit the files yourself, push the reviewed commit, and set Render:
 
-- Build: npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build
+- Build: npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run db:deploy && npm run build
 - Start: npm start
 - Health: /health
 - Environment: HOST=0.0.0.0, host-managed PORT, accurate WEB_ORIGIN and existing Neon connection; keep keys server-side. If using same-origin hosting, leave frontend API_URL/MCP_URL unset. The existing database is already seeded; no reset/reseed on deploy.

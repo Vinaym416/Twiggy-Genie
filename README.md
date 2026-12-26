@@ -114,7 +114,7 @@ npm run test:web
 npm run build
 ```
 
-For the Render web service, set the repository-root build command to `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build`, start command `npm start`, and health path `/health`. The existing Neon database should not be reset or reseeded on every deploy. Express serves the built frontend from `apps/web/src/dist`. Browser API calls always use the same-origin `/api` path. In the Vercel frontend root `apps/web/src`, `vercel.json` forwards API calls to Render before the SPA fallback. Set Render `WEB_ORIGIN=https://twiggy-genie-six-liard.vercel.app` (or include that exact origin in `WEB_ORIGINS`), and Vercel `MCP_URL=https://twiggy-genie-tvvg.onrender.com/mcp`. No frontend API origin or private key is needed. MCP Inspector or the SDK can supply a dedicated MCP bearer credential. ChatGPT/Claude connector compatibility is not claimed unless separately verified.
+For the Render web service, set the repository-root build command to `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run db:deploy && npm run build`, start command `npm start`, and health path `/health`. The existing Neon database should not be reset or reseeded on every deploy. Express serves the built frontend from `apps/web/src/dist`. Browser API calls always use the same-origin `/api` path. In the Vercel frontend root `apps/web/src`, `vercel.json` forwards API calls to Render before the SPA fallback. Set Render `WEB_ORIGIN=https://twiggy-genie-six-liard.vercel.app` (or include that exact origin in `WEB_ORIGINS`), and Vercel `MCP_URL=https://twiggy-genie-tvvg.onrender.com/mcp`. No frontend API origin or private key is needed. MCP Inspector or the SDK can supply a dedicated MCP bearer credential. ChatGPT/Claude connector compatibility is not claimed unless separately verified.
 
 ## Data and seeding
 
@@ -371,7 +371,7 @@ The repository does not create, push or deploy cloud resources.
    ```
    Confirm 120 restaurants and 3000 dishes, and do not reset or re-seed on every startup.
 3. **Create a free web service** from the pushed repo (for example Render Free Web Service, Node runtime, repo root):
-   - Build command: `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run build` (includes Vite frontend).
+   - Build command: `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run db:deploy && npm run build` (includes Vite frontend).
    - Start command: `npm start`.
    - Health check path: `/health`.
    - Do not pin `PORT`; the host injects it. Bind `HOST=0.0.0.0` and set `TRUST_PROXY=1` for one TLS-terminating proxy hop.

@@ -66,3 +66,23 @@ it('shows actual time-based suggestions and delegates cart action to existing ha
  fireEvent.click(screen.getByRole('button',{name:'Add',exact:true}));
  expect(addDish).toHaveBeenCalledWith('D0001');
 });
+it("keeps group restaurant layout stable while editing budget and requires a fresh search", async () => {
+ const groupRestaurants=vi.fn().mockResolvedValue({restaurants:[{id:"R1",name:"Test restaurant",cuisine:"Indian"}]});
+ const groupCreate=vi.fn();
+ render(<GroupOrderPanel actions={{groupRestaurants,groupCreate}} profile={{budget:500}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Group order"}));
+ fireEvent.click(screen.getByRole("button",{name:"Find restaurants"}));
+ const restaurant=await screen.findByRole("combobox",{name:"Group restaurant"});
+ const budget=screen.getByRole("spinbutton",{name:/Group budget/});
+ const create=screen.getByRole("button",{name:/Create group order/});
+ expect(create).toBeEnabled();
+ fireEvent.change(budget,{target:{value:"750"}});
+ expect(restaurant).toBeVisible();
+ expect(restaurant).toBeDisabled();
+ expect(create).toBeDisabled();
+ expect(groupRestaurants).toHaveBeenCalledTimes(1);
+ expect(groupCreate).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Find restaurants"}));
+ await waitFor(()=>expect(create).toBeEnabled());
+ expect(groupRestaurants).toHaveBeenLastCalledWith(750);
+});

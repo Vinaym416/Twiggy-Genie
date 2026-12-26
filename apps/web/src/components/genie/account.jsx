@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { z } from "zod";
 import {
   Eye,
   EyeOff,
@@ -50,6 +51,7 @@ export function ProfileSetup({
   busy,
   error,
   submitLabel = "Save preferences",
+  onEdit,
 }) {
   const ready = useFormReady();
   const [city, setCity] = useState(profile?.city || "");
@@ -62,6 +64,7 @@ export function ProfileSetup({
     <form
       method="post"
       className="space-y-6"
+      onChange={onEdit}
       onSubmit={(e) => {
         e.preventDefault();
         if (!city) {
@@ -69,13 +72,22 @@ export function ProfileSetup({
           return;
         }
         const f = new FormData(e.currentTarget);
+        const budget = Number(f.get("budget"));
+        if (!Number.isInteger(budget) || budget < 1 || budget > 1000000) {
+          setNotice("Enter a whole-number budget between ₹1 and ₹10,00,000.");
+          return;
+        }
+        if (!String(f.get("address") || "").trim()) {
+          setNotice("Please enter your delivery address.");
+          return;
+        }
         const value = {
           name: f.get("name"),
           city,
           diet,
           allergens: f.getAll("allergens"),
-          budget: Number(f.get("budget")),
-          address: f.get("address"),
+          budget,
+          address: f.get("address").trim(),
           approximateCityCenter: approximate,
           ...(approximate
             ? {}
@@ -90,6 +102,7 @@ export function ProfileSetup({
           );
           return;
         }
+        setNotice("");
         onSubmit(value);
       }}
     >
@@ -151,15 +164,18 @@ export function ProfileSetup({
       </fieldset>
       <Field
         label="Default meal budget (INR)"
-        hint="Your starting budget, not an automatic spending authorization."
+        hint="Enter your meal budget in whole rupees, then save your preferences."
       >
         <input
           name="budget"
           className="input"
           type="number"
           min="1"
+          max="1000000"
           step="1"
+          inputMode="numeric"
           required
+          onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
           defaultValue={profile?.budget ?? 500}
         />
       </Field>
@@ -169,6 +185,7 @@ export function ProfileSetup({
           name="address"
           rows={3}
           autoComplete="street-address"
+          maxLength={500}
           required
           placeholder="House, street and neighbourhood"
           defaultValue={profile?.address || ""}
@@ -224,7 +241,7 @@ export function ProfileSetup({
           {error || notice}
         </p>
       )}
-      <Button className="w-full" disabled={busy || !ready}>
+      <Button type="submit" className="w-full" disabled={busy || !ready}>
         {busy ? "Saving…" : submitLabel}
         <ArrowRight size={16} />
       </Button>
@@ -239,16 +256,30 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
     <form
       method="post"
       className="space-y-5"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
+        const email = String(form.get("email") || "").trim().toLowerCase();
+        const password = String(form.get("password") || "");
+        if (email.length > 254 || !z.email().safeParse(email).success) {
+          setNotice("Enter a valid email address, such as name@example.com.");
+          e.currentTarget.elements.email.focus();
+          return;
+        }
+        if (password.length < (signup ? 8 : 1) || password.length > 200) {
+          setNotice(signup ? "Use a password between 8 and 200 characters." : "Enter your password.");
+          e.currentTarget.elements.password.focus();
+          return;
+        }
         if (!onSubmit) {
           setNotice(
             "We couldn’t open your account right now. Please try again.",
           );
           return;
         }
-        onSubmit({ email: form.get("email"), password: form.get("password") });
+        setNotice("");
+        onSubmit({ email, password });
       }}
     >
       <Field label="Email address">
@@ -257,6 +288,8 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
           name="email"
           type="email"
           autoComplete="email"
+          maxLength={254}
+          onChange={() => setNotice("")}
           placeholder="you@example.com"
           required
         />
@@ -277,6 +310,8 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
             type={visible ? "text" : "password"}
             autoComplete={signup ? "new-password" : "current-password"}
             minLength={signup ? 8 : 1}
+            maxLength={200}
+            onChange={() => setNotice("")}
             required
             placeholder={signup ? "Create a password" : "Enter your password"}
           />
@@ -290,12 +325,12 @@ export function LoginForm({ onSubmit, busy, error, signup = false }) {
           </button>
         </div>
       </Field>
-      {(error || notice) && (
+      {(notice || error) && (
         <p className="notice" role="alert">
-          {error || notice}
+          {notice || error}
         </p>
       )}
-      <Button className="w-full" disabled={busy || !ready}>
+      <Button type="submit" className="w-full" disabled={busy || !ready}>
         {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
         <ArrowRight size={16} />
       </Button>
@@ -380,6 +415,7 @@ export function AuthPage({ signup = false }) {
   );
 }
 export function ProfileEditor({ profile, onSave, onLogout, busy, error }) {
+  const [saved, setSaved] = useState(false);
   return (
     <div className="surface p-6 sm:p-8">
       <div className="notice mb-7">
@@ -390,10 +426,15 @@ export function ProfileEditor({ profile, onSave, onLogout, busy, error }) {
       </div>
       <ProfileSetup
         profile={profile}
-        onSubmit={onSave}
+        onSubmit={async (next) => {
+          setSaved(false);
+          if (await onSave(next) === true) setSaved(true);
+        }}
+        onEdit={() => setSaved(false)}
         busy={busy}
         error={error}
       />
+      {saved && <p className="notice mt-4" role="status"><ShieldCheck size={16} /> Preferences saved.</p>}
       {onLogout && (
         <Button variant="outline" className="mt-5 w-full" onClick={onLogout}>
           Sign out
@@ -405,7 +446,7 @@ export function ProfileEditor({ profile, onSave, onLogout, busy, error }) {
 export function SettingsPage() {
   const data = useGenie();
   return (
-    <AppFrame current="settings" data={data}>
+    <AppFrame current="settings" data={{ ...data, authError: undefined }}>
       <main className="standard-page">
         <span className="eyebrow">MADE FOR YOU</span>
         <h1>Your preferences</h1>

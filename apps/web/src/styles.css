@@ -300,8 +300,17 @@
     @apply flex items-center gap-1.5 text-[11px] text-muted-foreground shrink-0;
   }
 
+  .chat-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+
   .chat-scroll {
     @apply flex-1 overflow-y-auto;
+    min-height: 0;
+    min-width: 0;
   }
 
   .chat-inner {
@@ -686,7 +695,7 @@
   }
 
   .workspace {
-    height: calc(100dvh - 124px);
+    height: auto;
   }
 
   .chat-header {
@@ -772,20 +781,48 @@
   }
 
   .mobile-cart-button {
+    position: absolute;
+    z-index: 10;
+    right: 16px;
+    bottom: 12px;
     display: flex;
     align-items: center;
-    gap: 9px;
-    height: 52px;
-    padding: 12px 20px;
-    border-top: 1px solid var(--border);
-    background: var(--secondary);
-    width: 100%;
+    gap: 8px;
+    min-height: 46px;
+    max-width: calc(100% - 32px);
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-foreground);
     font-size: 12px;
+    font-weight: 650;
+    box-shadow: 0 4px 18px oklch(.2 .03 158 / .22);
   }
 
-  .cart-content {
-    padding: 12px;
-    min-height: 500px;
+  .mobile-cart-count {
+    display: grid;
+    place-items: center;
+    min-width: 23px;
+    height: 23px;
+    padding: 0 5px;
+    border-radius: 50%;
+    background: var(--primary-foreground);
+    color: var(--primary);
+    font-size: 11px;
+  }
+
+  .has-mobile-cart .chat-inner {
+    padding-bottom: 74px;
+  }
+
+  .mobile-cart-sheet .cart-content {
+    padding: 0;
+    min-height: 0;
+  }
+
+  .mobile-cart-sheet .cart-empty {
+    padding: 24px 0;
   }
 
   .auth-layout {
@@ -1033,9 +1070,39 @@
   }
 }
 
-@media(min-width:768px) {
-  .workspace {
-    height: calc(100dvh - 64px);
+.workspace-frame {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-frame .page-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-frame .workspace {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.workspace-frame .desktop-utilities,
+.workspace-frame .mobile-top,
+.workspace-frame .chat-header,
+.workspace-frame .composer-area {
+  flex-shrink: 0;
+}
+
+.workspace-frame .desktop-cart {
+  overflow-y: auto;
+}
+
+@media(max-width:767px) {
+  .workspace-frame .composer-area {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
 
