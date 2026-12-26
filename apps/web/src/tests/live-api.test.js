@@ -13,7 +13,8 @@ describe('live API contracts',()=>{
     vi.stubGlobal('fetch',fetchMock);
     try {
       await request('/auth/login',{body:{email:'demo@example.test',password:'test-password'}});
-      expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/auth/login`);
+      expect(API_URL).toBe('/api');
+      expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/login');
       expect(fetchMock.mock.calls[0][1].credentials).toBe('same-origin');
       expect(fetchMock.mock.calls[0][1].headers['X-Twiggy-Web']).toBe('1');
       expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();

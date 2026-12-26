@@ -128,11 +128,11 @@ function SignedIn({ session, end, recheck, children }) {
     [reconnecting, setReconnecting] = useState(false);
   const lifetime = useRef(null);
   const call = async (path, options = {}) => {
-    const signal = options.signal || lifetime.current.signal;
+    const signal = options.signal || lifetime.current?.signal;
     try {
       return await request(path, { sessionId: session.sessionId, ...options, signal });
     } catch (e) {
-      if (e.status === 401 && !signal.aborted) recheck();
+      if (e.status === 401 && !signal?.aborted) recheck();
       throw e;
     }
   };
@@ -428,6 +428,20 @@ function SignedIn({ session, end, recheck, children }) {
         end("");
       }),
     createMcpToken: () => call("/auth/mcp-token", { method: "POST" }),
+    mealSuggestions: () => call("/commerce/suggestions"),
+    groupRestaurants: (max_total) => call("/commerce/search", {body:{limit:20,max_total}}),
+    groupCreate: (data) => call("/commerce/groups", {body:data}),
+    groupView: (token) => call("/commerce/groups/view", {body:{token}}),
+    groupEdit: (data) => call("/commerce/groups/item", {body:data}),
+    groupClose: (token) => call("/commerce/groups/close", {body:{token}}),
+    groupImport: async (data) => {
+      const result = await call("/commerce/groups/import", {body:data});
+      setPreview(null);
+      conversation.current=null;
+      // Import never places an order. Always use the normal review/approval flow.
+      await refreshCart().catch(()=>{});
+      return result;
+    },
   };
   return (
     <GenieContext.Provider

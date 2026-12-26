@@ -9,6 +9,7 @@ import { createCartService } from './cart-service.js';
 import { createCheckoutService } from './checkout-service.js';
 import { createOrderService } from './order-service.js';
 import { decodeCursor, encodeCursor } from './validation.js';
+import { suggestMeals } from './meal-suggestions.js';
 
 const SEARCH_DEFAULT_LIMIT = 10;
 const SEARCH_DISHES_PER_RESTAURANT = 5;
@@ -224,6 +225,7 @@ export function createCommerceService({
   return {
     search,
     getMenu,
+    suggestMeals: (profile) => suggestMeals(profile, repository, now()),
     getCart: cart.getCart,
     mutateCart: cart.mutateCart,
     previewOrder: checkout.previewOrder,

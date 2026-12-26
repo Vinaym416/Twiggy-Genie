@@ -55,6 +55,7 @@ import {
 } from "@/components/ui/select";
 import { CITIES, DIETS, ALLERGENS } from "./account";
 import foodImage from "@/assets/twiggy-food.png";
+import { GroupOrderPanel, MealSuggestions, useSpeechOutput, SpeakReply } from "./bonus";
 const prompts = [
   {
     icon: Utensils,
@@ -334,6 +335,8 @@ export function Composer({
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState("");
   const recognition = useRef(null);
+  const latestDraft = useRef(value);
+  latestDraft.current = value;
   useEffect(() => {
     setSupported(
       !!(window.SpeechRecognition || window.webkitSpeechRecognition),
@@ -347,14 +350,17 @@ export function Composer({
     }
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Speech) return;
+    window.speechSynthesis?.cancel();
     const r = new Speech();
     recognition.current = r;
     r.lang = "en-IN";
+    r.interimResults = false;
+    r.continuous = false;
     r.onresult = (e) => {
-      onChange(`${value}${value ? " " : ""}${e.results[0][0].transcript}`);
+      const transcript = Array.from(e.results).filter(result=>result.isFinal!==false).map(result=>result[0].transcript).join(" ").trim();
+      if(transcript)onChange([latestDraft.current,transcript].filter(Boolean).join(" "));
     };
-    r.onerror = () =>
-      setVoiceError("Microphone unavailable. Please type your request.");
+    r.onerror = () => { setListening(false); setVoiceError("Microphone unavailable. Please type your request."); };
     r.onend = () => setListening(false);
     try {
       r.start();
@@ -368,7 +374,7 @@ export function Composer({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (value.trim() && !busy && !offline) onSubmit(value.trim());
+        if (value.trim() && !busy && !offline && !listening) onSubmit(value.trim());
       }}
       className="composer"
     >
@@ -414,7 +420,7 @@ export function Composer({
             <button
               aria-label="Send message"
               className="send-button"
-              disabled={!value.trim() || busy || offline}
+              disabled={!value.trim() || busy || offline || listening}
             >
               <ArrowUp size={18} />
             </button>
@@ -478,6 +484,7 @@ export function ConversationFeed({
   busy,
 }) {
   const end = useRef(null);
+  const speech = useSpeechOutput();
   useEffect(() => {
     if (messages.length) end.current?.scrollIntoView?.({ block: "nearest" });
   }, [messages.length]);
@@ -501,6 +508,7 @@ export function ConversationFeed({
                 {m.timestamp}
               </time>
             )}
+            {m.role === "assistant" && <SpeakReply voice={speech} message={m} />}
             {m.dishes?.length > 0 && (
               <RecommendationCards dishes={m.dishes} onAdd={onAdd} busy={busy} />
             )}
@@ -517,6 +525,7 @@ export function ConversationFeed({
           </div>
         </div>
       ))}
+      {speech.speechError && <p role="alert" className="text-xs">{speech.speechError}</p>}
       <div ref={end} />
     </div>
   );
@@ -624,6 +633,7 @@ export function WorkspaceShell({ data = null }) {
                   message="Genie is preparing ideas for your city and dietary preferences…"
                 />
               )}
+              <GroupOrderPanel actions={actions} profile={profile} busy={busy} />
               {!messages.length && (
                 <>
                   <section className="welcome">
@@ -664,6 +674,7 @@ export function WorkspaceShell({ data = null }) {
                       document.getElementById("message")?.focus();
                     }}
                   />
+                  {actions.mealSuggestions && <MealSuggestions actions={actions} profile={profile} busy={busy} />}
                   <div className="preferences-strip">
                     <ShieldPreferences profile={profile} />
                   </div>

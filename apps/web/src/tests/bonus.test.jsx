@@ -1,0 +1,68 @@
+import React,{useState} from 'react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Composer, ConversationFeed } from '../components/genie/workspace';
+import { GroupOrderPanel, MealSuggestions } from '../components/genie/bonus';
+import { groupTokenFromHash } from '../lib/api';
+
+afterEach(()=>{cleanup();vi.unstubAllGlobals();window.history.replaceState(null,'','/');});
+it('speech recognition inserts editable text; only explicit send submits',async()=>{
+ let instance;
+ class Recognition {
+  constructor(){instance=this;}
+  start(){}
+  stop(){this.onend?.();}
+  abort(){}
+ }
+ vi.stubGlobal('SpeechRecognition',Recognition);
+ const send=vi.fn();
+ function Demo(){const [value,setValue]=useState('');return <Composer value={value} onChange={setValue} onSubmit={send}/>;}
+ render(<Demo/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Dictate message'}));
+ expect(instance.lang).toBe('en-IN');
+ instance.onresult({results:[{0:{transcript:'Mujhe dosa chahiye'},isFinal:true}]});
+ await waitFor(()=>expect(screen.getByRole('textbox',{name:'Message Genie'})).toHaveValue('Mujhe dosa chahiye'));
+ expect(send).not.toHaveBeenCalled();
+ expect(screen.getByRole('button',{name:'Send message'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Stop microphone'}));
+ fireEvent.change(screen.getByRole('textbox',{name:'Message Genie'}),{target:{value:'Mujhe ek dosa chahiye'}});
+ fireEvent.click(screen.getByRole('button',{name:'Send message'}));
+ expect(send).toHaveBeenCalledWith('Mujhe ek dosa chahiye');
+});
+it('reply speech plays only on user click and can be stopped',async()=>{
+ const speak=vi.fn(),cancel=vi.fn();
+ vi.stubGlobal('speechSynthesis',{speak,cancel,getVoices:()=>[]});
+ vi.stubGlobal('SpeechSynthesisUtterance',class {constructor(text){this.text=text;}});
+ render(<ConversationFeed messages={[{id:'a',role:'assistant',text:'Hello! **What are you craving?**'}]}/>);
+ const button=await screen.findByRole('button',{name:'Read reply aloud'});
+ expect(speak).not.toHaveBeenCalled();fireEvent.click(button);
+ expect(speak).toHaveBeenCalledTimes(1);
+ expect(speak.mock.calls[0][0].text).toContain('What are you craving?');
+ fireEvent.click(screen.getByRole('button',{name:'Stop reading reply'}));
+ expect(cancel).toHaveBeenCalled();
+});
+it('group invite fragments validate format and guest sees safe shared choices without checkout',async()=>{
+ const token='A'.repeat(43);
+ expect(groupTokenFromHash('#group='+token)).toBe(token);
+ expect(groupTokenFromHash('#group=bad')).toBe('');
+ window.history.replaceState(null,'','/genie#group='+token);
+ const group={owner:false,restaurant:{name:'Actual restaurant'},version:0,max_total:1000,total:0,items:[],menu:[{id:'D0001',name:'Dosa',price:200,allergens:[]}]};
+ const groupView=vi.fn().mockResolvedValue(group);
+ const groupEdit=vi.fn().mockResolvedValue({...group,version:1,total:200,items:[{id:'line',dish_id:'D0001',name:'Dosa',quantity:1,mine:true,line_total:200}]});
+ render(<GroupOrderPanel actions={{groupCreate:vi.fn(),groupView,groupEdit}} profile={{budget:500}}/>);
+ await screen.findByRole('heading',{name:'Actual restaurant'});
+ expect(screen.getByRole('dialog',{name:'Group order'})).toBeVisible();
+ expect(groupView).toHaveBeenCalledWith(token);
+ fireEvent.click(screen.getByRole('button',{name:'Add Dosa'}));
+ await waitFor(()=>expect(groupEdit).toHaveBeenCalledWith({token,version:0,dish_id:'D0001',quantity:1}));
+ expect(screen.queryByRole('button',{name:'Add group to my cart'})).toBeNull();
+ expect(await screen.findByText('Your choice')).toBeVisible();
+});
+it('shows actual time-based suggestions and delegates cart action to existing handler',async()=>{
+ const addDish=vi.fn(),mealSuggestions=vi.fn().mockResolvedValue({period:'breakfast',label:'Breakfast picks',dishes:[{id:'D0001',name:'Actual Dosa',restaurant:'Catalogue restaurant',price:200,eta:'20 min',rating:4,allergens:[]}]});
+ render(<MealSuggestions actions={{addDish,mealSuggestions}} profile={{city:'Bengaluru',budget:500,diet:'veg',allergens:[]}}/>);
+ expect(await screen.findByText('Breakfast picks')).toBeVisible();
+ expect(screen.getByText('Actual Dosa')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Add',exact:true}));
+ expect(addDish).toHaveBeenCalledWith('D0001');
+});

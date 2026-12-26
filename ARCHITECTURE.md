@@ -4,7 +4,7 @@ Implemented design for the local checkout, based on the common contracts in the 
 
 ```mermaid
 flowchart TD
-  UI[React / Vite JSX] -->|Bearer REST and NDJSON| API[Express API]
+  UI[React / Vite JSX] -->|Cookie-auth REST and NDJSON| API[Express API]
   API --> Auth[Auth and profile]
   API --> Agent[Agent service / state]
   Agent <--> Model[Free OpenAI-compatible provider]
@@ -13,6 +13,9 @@ flowchart TD
   Bridge --> MCP
   MCP --> Commerce[Commerce service]
   API --> Commerce
+  API --> Bonus[Group drafts and meal suggestions]
+  Bonus --> Policy
+  Bonus --> DB
   Commerce --> Policy[Shared eligibility and transaction policy]
   Auth --> DB[(Prisma 6 PostgreSQL)]
   Agent --> DB
@@ -67,6 +70,12 @@ Every turn is bounded (3 model calls, 6 tools, 60-second deadline). Profile and 
 - Auth uses opaque digest-at-rest sessions and owner-scoped routes. Browser sessions use a Secure (production HTTPS), HttpOnly, SameSite=Lax cookie, same-origin API proxy and Origin/custom-header CSRF checks. A server-issued non-secret session ID prevents stale tabs changing a newly signed-in account. Dedicated short-lived MCP tokens are bound to their originating web session, and internal chat credentials are revoked after each turn. The evaluator bearer contract is unchanged; no credentials in browser storage or private keys in client bundles.
 - Single Express service can serve the compiled SPA and HTTPS /mcp in one deploy. Separate persistent Neon PostgreSQL. Free host sleep and provider RPM/TPM are real limitations; no vector database, Redis, or extra service was needed.
 
+## Bonus feature boundaries
+
+GroupOrder belongs to its host and one Restaurant; GroupItem belongs to one group, authenticated participant and Dish, with uniqueness on group/user/dish. Invite secrets are hashed, expire in two hours and are passed in request bodies rather than URL paths. Participants cannot access another user's personal cart, orders, address or account details. Group edits are serialized by a row lock and version; participant selection applies combined dietary constraints and the group budget. Host import revalidates current profiles, locks the normal cart and reuses the existing mutateCart policy in one database transaction. It closes the draft only after a successful transfer, never calls place_order, and supersedes old previews through the usual cart-version mechanism. The core eight-tool MCP contract is unchanged.
+
+Meal suggestions use the existing catalogue repository and eligibility/ranking policy, with a deterministic Asia/Kolkata meal period. Voice uses browser speech recognition and synthesis; transcript editing and explicit text submission are still required. No new LLM or weather service is required. Voice API support varies by browser/device.
+
 ## Trade-offs and release state
 
-The local implementation is tested, with an actual local browser flow and 40-case rules baseline. The public Vercel frontend and Render backend passed the earlier live smoke test. The new persistent-session changes are verified locally and require a fresh public test after redeploy. Real Groq evaluation is quota-limited; see [testing](docs/TESTING.md) for observed modes and failures, not hypothetical results.
+The local implementation is tested, with an actual local browser flow and 40-case rules baseline. The public Vercel frontend and Render backend passed the earlier live smoke test. The bonus changes are verified locally and require the additive GroupOrder/GroupItem migration and a fresh public test after redeploy. Real Groq evaluation is quota-limited; see [testing](docs/TESTING.md) for observed modes and failures, not hypothetical results.

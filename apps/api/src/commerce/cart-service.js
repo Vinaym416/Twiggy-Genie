@@ -250,8 +250,8 @@ export function createCartService({ db, now = () => new Date() }) {
     return buildCartResponse(profile, cart, stored.constraints);
   }
 
-  async function mutateCart(userId, data) {
-    return db.$transaction(async (tx) => {
+  async function mutateCart(userId, data, existingTx = null) {
+    const mutate = async (tx) => {
       await ensureAndLockCart(tx, userId);
 
       const cart = await loadCart(tx, userId);
@@ -530,7 +530,8 @@ export function createCartService({ db, now = () => new Date() }) {
       await supersedePendingConfirmations(tx, userId, cart.id, changedAt);
 
       return buildCartResponse(profile, updated, nextConstraints);
-    });
+    };
+    return existingTx ? mutate(existingTx) : db.$transaction(mutate);
   }
 
   return { getCart, mutateCart };

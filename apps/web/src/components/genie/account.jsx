@@ -18,6 +18,7 @@ import {
 import { Brand, Button, Field, StateNotice } from "./ui";
 import { AppFrame } from "./workspace";
 import { useGenie } from "@/hooks/genie-context";
+import { groupHash } from "@/lib/api";
 import { formatINR, TrackingTimeline, orderStatusLabel } from "./commerce";
 export const CITIES = [
   "Bengaluru",
@@ -367,7 +368,7 @@ export function AuthPage({ signup = false }) {
           <p className="text-xs text-center mt-6">
             {signup ? "Already have an account?" : "New around here?"}{" "}
             <Link
-              to={signup ? "/login" : "/signup"}
+              to={signup ? "/login" : "/signup"} hash={groupHash()}
               className="font-semibold underline"
             >
               {signup ? "Sign in" : "Create an account"}

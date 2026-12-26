@@ -1,4 +1,4 @@
-// Browser requests stay on the web origin through the Vite/Vercel proxy.
+// Browser cookies must stay same-origin. Vite/Vercel forward /api to Node.
 export const API_URL = '/api';
 export const ENDPOINTS = {
   login: '/login',
@@ -131,3 +131,12 @@ export function createAccountApi(baseUrl = API_URL, endpoints = ENDPOINTS, fetch
   };
 }
 export const accountApi = createAccountApi();
+// Group invitations are independent of auth and remain in the URL fragment,
+// not in server logs, query strings or browser credential storage.
+export function groupTokenFromHash(hash = globalThis.location?.hash || '') {
+  return /^#?group=([A-Za-z0-9_-]{43})$/.exec(hash)?.[1] || '';
+}
+export function groupHash() {
+  const token=groupTokenFromHash();
+  return token ? 'group='+token : undefined;
+}

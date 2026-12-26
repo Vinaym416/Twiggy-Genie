@@ -10,6 +10,8 @@ import { createRequireAuth, browserToken } from './auth/middleware.js';
 import { createAuthRouter } from './auth/routes.js';
 import { createCommerceService } from './commerce/service.js';
 import { createCommerceRouter } from './commerce/routes.js';
+import { createGroupService } from './commerce/group-service.js';
+import { createGroupRouter } from './commerce/group-routes.js';
 import { createAgentService } from './agent/agent-service.js';
 import { createChatRouter, createOrderEventsRouter } from './chat/routes.js';
 import { createMcpRouter } from './mcp/transport.js';
@@ -148,6 +150,7 @@ export function createApp({
 
   const commerceService = createCommerceService({ db, now });
   app.use(createCommerceRouter({ service: commerceService, requireAuth }));
+  app.use(createGroupRouter({ service: createGroupService({ db, now }), requireAuth }));
 
   const agentService = createAgentService({
     db,

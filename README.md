@@ -8,7 +8,20 @@ Twiggy Genie is a food-ordering backend for a simulated multi-city catalogue. It
 - The agent supports deterministic rules mode by default and an optional OpenAI-compatible free-provider adapter. There is no paid-model fallback.
 - `POST /api/chat` streams NDJSON events. Message text is emitted as a complete composed `message_delta` (`composed: true`), not token-by-token provider streaming.
 - Order placement is always controller-owned. The model-facing tool list hides `place_order`; the controller calls it only after explicit human approval of a current server-held preview.
-- Preference memory (`"my usual"`) and order status timelines in chat and SSE are included. Voice input, shared group orders and weather features are not claimed.
+- Preference memory (`"my usual"`) and order status timelines in chat and SSE are included. Hinglish, browser speech input/output, shared group orders and time-of-day meal suggestions are implemented and tested locally. Weather integration is not implemented.
+
+## Bonus features
+
+- **Voice ordering:** click the microphone to dictate using the browser's speech recognition (Indian English), edit the transcript, then send it. Click Listen on a Genie reply to hear it through browser text-to-speech. No speech result is automatically sent or approved. Browser speech services, permissions, network access and installed voices affect support; typing remains available.
+- **Hinglish:** natural Roman Hinglish requests, quantities, allergy expressions and separate confirmation are supported. The measured Groq regression is in docs/TESTING.md.
+- **Group order:** in Ask Genie, open Group order, set a hard group budget, choose an eligible open restaurant and create a private invitation. Copy the two-hour link and share it with friends; signed-in friends in the same city can add or remove their own choices. Refresh shows current contributions. Shared choices obey the strictest participant diet, the union of allergens, restaurant availability and the group cap. Only the host can import to the normal cart or close the group. Import is atomic and does not place an order; the host must separately review/approve, including second approval above INR 2,000. Invite secrets are hashed in PostgreSQL and URL fragments are not sent in HTTP requests. Guest responses omit account information.
+- **Time-of-day suggestions:** the dashboard returns real breakfast, lunch, snack or dinner dishes from the catalogue according to India Standard Time, filtered by the saved diet, allergens, city, budget and availability before ranking. No weather API or model calls are needed.
+
+The new authenticated REST endpoints are GET /api/commerce/suggestions, POST /api/commerce/groups, and POST /api/commerce/groups/view, /item, /import and /close. The eight existing MCP tool names and schemas are unchanged. The group UI is an optional draft layer, not an alternate checkout.
+
+**Deployment:** the group tables are introduced by an additive Prisma migration. For Render, run the existing npm run db:deploy command against the configured production database as part of the next reviewed release (for example, add it to the build command after npm run db:generate). Do not reset or reseed Neon. Deploy the backend before the frontend, then repeat the two-account flow on the public Vercel link.
+
+Local frontend with a hosted backend: keep the browser API base at /api. The Vite server reads API_URL (for example https://twiggy-genie-tvvg.onrender.com/api) from .env.web as its server-side proxy target; VITE_API_PROXY_TARGET overrides it for local API testing. Render must allow the exact http://localhost:5173 origin. Do not use the Render URL directly in browser fetch calls: the secure cookie belongs to the frontend origin. Vercel uses its existing /api rewrite.
 
 ## Layout
 
@@ -388,8 +401,9 @@ The repository does not create, push or deploy cloud resources.
 | M5 Guardrails | Code-level diet/allergen, closed restaurant, hard budget, owner, expired/stale/replayed confirmation, >₹2,000 second approval and injected-description checks passed local tests. |
 | M6 Official intent evaluation | 40 attempted in rules mode, 35 strict passes, 5 strict failures, 0 errors and 0 detected constraint violations. Task success 87.5%; mean MCP calls 1.6; mean latency 119.3 ms; p95 201 ms; zero provider requests and ₹0 model cost for this rules-only run. |
 | Real model evidence | Earlier 8-case paced run: 6 passes, including 5 actual model-backed passes, 2 failures, stopped on rate limit. Latest targeted multi-turn regression: actual first draft used 2 provider requests (6,753 total tokens); explicit quantity, spice edit and approval used none. Full 25-case model-backed evaluation remains incomplete. Actual model billed cost not independently attested. |
-| Engineering | 146/146 backend tests, 45/45 frontend tests and successful production build after session hardening and customer-language improvements. Public GitHub CI passed for commit eff5d21; new session changes are local pending owner review and release. |
-| Public demo | Prior deployment at [Vercel](https://twiggy-genie-six-liard.vercel.app/) and [Render MCP](https://twiggy-genie-tvvg.onrender.com/mcp) passed live browser and SDK smoke tests on 25 December. New session changes require redeploy and a fresh live test. |
+| Engineering | 150/150 backend tests, 49/49 frontend tests and successful production build including bonus features. Tests used a disposable local database. Public CI and current released revision must be checked after the owner pushes the new changes. |
+| Public demo | [Vercel](https://twiggy-genie-six-liard.vercel.app/) and [Render MCP](https://twiggy-genie-tvvg.onrender.com/mcp) passed earlier live smoke checks. Bonus changes require the additive group-order migration, redeployment and a new live smoke test before claiming live bonus credit. |
+| Bonus | Browser dictation and click-to-listen, Hinglish, a real shared group draft with host-only transfer and ordinary confirmation, and actual time-of-day catalogue suggestions. Tested with two accounts and simulated speech callbacks; device microphone/audio playback still requires hands-on validation. |
 
 The rules-mode strict failures were cases 5, 15, 20, 29 and 34, with unavailable or infeasible exact matches; safe clarification/alternatives are deliberately not counted as successful orders. Do not invent menu items or weaken allergies to raise the score.
 

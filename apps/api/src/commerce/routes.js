@@ -25,6 +25,10 @@ export function createCommerceRouter({ service, requireAuth }) {
     res.status(200).json(result);
   });
 
+  router.get('/api/commerce/suggestions', requireAuth, async (req,res) => {
+    res.json(await service.suggestMeals(profileFromRequest(req)));
+  });
+
   router.get('/api/commerce/restaurants/:id/menu', requireAuth, async (req, res) => {
     const filters = validateMenuQuery({ ...req.query });
     const result = await service.getMenu(

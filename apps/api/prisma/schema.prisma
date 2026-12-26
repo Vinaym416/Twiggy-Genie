@@ -57,6 +57,8 @@ model User {
   confirmations Confirmation[]
   orders        Order[]
   conversations Conversation[]
+  groupOrders   GroupOrder[]
+  groupItems    GroupItem[]
 
   @@map("users")
 }
@@ -106,6 +108,7 @@ model Restaurant {
   priceBand      Int     @map("price_band")
 
   dishes Dish[]
+  groupOrders GroupOrder[]
   orders Order[]
 
   @@index([city])
@@ -128,6 +131,7 @@ model Dish {
   restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
   cartItems  CartItem[]
   orderItems OrderItem[]
+  groupItems GroupItem[]
 
   @@index([restaurantId])
   @@index([vegType])
@@ -273,4 +277,39 @@ model AgentRun {
 
   @@index([conversationId])
   @@map("agent_runs")
+}
+
+model GroupOrder {
+  id           String   @id @default(uuid()) @db.Uuid
+  ownerId      String   @map("owner_id") @db.Uuid
+  restaurantId String  @map("restaurant_id") @db.VarChar(16)
+  tokenHash    String   @unique @map("token_hash")
+  maxTotal     Int      @map("max_total")
+  version      Int      @default(0)
+  expiresAt    DateTime @map("expires_at")
+  closedAt     DateTime? @map("closed_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  items GroupItem[]
+
+  @@index([ownerId, expiresAt])
+  @@map("group_orders")
+}
+
+model GroupItem {
+  id       String @id @default(uuid()) @db.Uuid
+  groupId  String @map("group_id") @db.Uuid
+  userId   String @map("user_id") @db.Uuid
+  dishId   String @map("dish_id") @db.VarChar(16)
+  quantity Int
+
+  group GroupOrder @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish Dish @relation(fields: [dishId], references: [id], onDelete: Restrict)
+
+  @@unique([groupId, userId, dishId])
+  @@index([dishId])
+  @@map("group_items")
 }
