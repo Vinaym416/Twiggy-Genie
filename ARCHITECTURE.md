@@ -1,6 +1,6 @@
 # Twiggy Genie — architecture
 
-Implemented design for the local checkout, based on the common contracts in the build playbook.
+Implemented design for the deployed release, based on the common contracts in the build playbook.
 
 ```mermaid
 flowchart TD
@@ -68,7 +68,7 @@ Every turn is bounded (3 model calls, 6 tools, 60-second deadline). Profile and 
 - Haversine distance in km using radius 6,371 km. Travel minutes = ceil(distance × 2.5) (24 km/h). Dish ETA = prep minutes + travel; cart ETA uses maximum prep plus shared travel. Eval addresses use explicitly approximate city-center coordinates.
 - Simulated lifecycle: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Cancellation only when allowed; persistent timestamps and terminal cancellation survive restart.
 - Auth uses opaque digest-at-rest sessions and owner-scoped routes. Browser sessions use a Secure (production HTTPS), HttpOnly, SameSite=Lax cookie, same-origin API proxy and Origin/custom-header CSRF checks. A server-issued non-secret session ID prevents stale tabs changing a newly signed-in account. Dedicated short-lived MCP tokens are bound to their originating web session, and internal chat credentials are revoked after each turn. The evaluator bearer contract is unchanged; no credentials in browser storage or private keys in client bundles.
-- Single Express service can serve the compiled SPA and HTTPS /mcp in one deploy. Separate persistent Neon PostgreSQL. Free host sleep and provider RPM/TPM are real limitations; no vector database, Redis, or extra service was needed.
+- The live deployment separates the Vercel SPA from the Render Express API and HTTPS /mcp. Vercel proxies /api and /mcp; Neon PostgreSQL persists state. Free host sleep and provider RPM/TPM are real limitations; no vector database, Redis, or extra service was needed.
 
 ## Bonus feature boundaries
 
@@ -78,4 +78,4 @@ Meal suggestions use the existing catalogue repository and eligibility/ranking p
 
 ## Trade-offs and release state
 
-The local implementation is tested, with an actual local browser flow and 40-case rules baseline. The public Vercel frontend and Render backend passed the earlier live smoke test. The bonus changes are verified locally and require the additive GroupOrder/GroupItem migration and a fresh public test after redeploy. Real Groq evaluation is quota-limited; see [testing](docs/TESTING.md) for observed modes and failures, not hypothetical results.
+The public Vercel frontend and Render backend passed fresh browser and MCP smoke tests after the owner's redeploys. Both additive database migrations were applied; shared group ordering and chat fixes are verified live. Local verification passed 151 API tests, 62 frontend tests, production build, eight standalone MCP acceptance sections, and 35/40 rules-mode official intents (zero detected constraint violations). GitHub CI passed for functional commit 2659454. Real Groq evaluation remains quota-limited; see [testing](docs/TESTING.md) for actual evidence. Physical microphone/audio validation, the organizer's hidden score and future host availability through January 31 are not independently established.

@@ -8,7 +8,7 @@ Twiggy Genie is a food-ordering backend for a simulated multi-city catalogue. It
 - The agent supports deterministic rules mode by default and an optional OpenAI-compatible free-provider adapter. There is no paid-model fallback.
 - `POST /api/chat` streams NDJSON events. Message text is emitted as a complete composed `message_delta` (`composed: true`), not token-by-token provider streaming.
 - Order placement is always controller-owned. The model-facing tool list hides `place_order`; the controller calls it only after explicit human approval of a current server-held preview.
-- Preference memory (`"my usual"`) and order status timelines in chat and SSE are included. Hinglish, browser speech input/output, shared group orders and time-of-day meal suggestions are implemented and tested locally. Weather integration is not implemented.
+- Preference memory (`"my usual"`) and order status timelines in chat and SSE are included. Hinglish, browser speech input/output, shared group orders and time-of-day meal suggestions are implemented; public group, Hinglish and chat regression checks passed. Physical microphone/audio playback is not independently verified. Weather integration is not implemented.
 
 ## Bonus features
 
@@ -19,7 +19,7 @@ Twiggy Genie is a food-ordering backend for a simulated multi-city catalogue. It
 
 The new authenticated REST endpoints are GET /api/commerce/suggestions, POST /api/commerce/groups, and POST /api/commerce/groups/view, /item, /import and /close. The eight existing MCP tool names and schemas are unchanged. The group UI is an optional draft layer, not an alternate checkout.
 
-**Deployment:** the group tables are introduced by an additive Prisma migration. For Render, run the existing npm run db:deploy command against the configured production database as part of the next reviewed release (for example, add it to the build command after npm run db:generate). Do not reset or reseed Neon. Deploy the backend before the frontend, then repeat the two-account flow on the public Vercel link.
+**Deployment:** the additive GroupOrder/GroupItem migration was applied to Neon on 26 December and the owner redeployed Render and Vercel. Public host/guest group creation, invite, add, recovery, import and close passed. For future migrations use the direct Neon connection for `npm run db:deploy` rather than the pooler, and keep the existing data; never reset or reseed on each release.
 
 Local frontend with a hosted backend: keep the browser API base at /api. The Vite server reads API_URL (for example https://twiggy-genie-tvvg.onrender.com/api) from .env.web as its server-side proxy target; VITE_API_PROXY_TARGET overrides it for local API testing. Render must allow the exact http://localhost:5173 origin. Do not use the Render URL directly in browser fetch calls: the secure cookie belongs to the frontend origin. Vercel uses its existing /api rewrite.
 
@@ -370,8 +370,10 @@ The repository does not create, push or deploy cloud resources.
    Remove-Item Env:DATABASE_URL
    ```
    Confirm 120 restaurants and 3000 dishes, and do not reset or re-seed on every startup.
-3. **Create a free web service** from the pushed repo (for example Render Free Web Service, Node runtime, repo root):
-   - Build command: `npm ci && npm ci --prefix apps/web/src && npm run db:generate && npm run db:deploy && npm run build` (includes Vite frontend).
+3. **Deploy the API and web separately** (the actual working deployment):
+   - Render Node web service root: `apps/api`.
+   - Render build: `npm install && npm run prisma:generate`. Apply any new migrations separately beforehand via the direct Neon connection; both current migrations are already applied. Do not run a web build from this root.
+   - Vercel project root: `apps/web/src`; install `npm ci`, build `npm run build`, output `dist`. The checked-in vercel.json rewrites /api and /mcp to Render and other paths to the SPA.
    - Start command: `npm start`.
    - Health check path: `/health`.
    - Do not pin `PORT`; the host injects it. Bind `HOST=0.0.0.0` and set `TRUST_PROXY=1` for one TLS-terminating proxy hop.
@@ -390,28 +392,35 @@ The repository does not create, push or deploy cloud resources.
 5. **Free-host caveat:** free instances can sleep after idle; the first cold request may take around a minute. Measure it before sharing the URL and re-check provider/host quotas before relying on it. If no eligible persistent free host exists, keep the local API.
 
 
-## Verified feature status (local checkout, 25 December 2026)
+## Verified feature status (26 December 2026)
 
 | Requirement | Measured status |
 | --- | --- |
-| M1 Authentication | Signup, login, logout, persisted preferences, owned cart/order/conversation history, hashed passwords, persistent secure browser cookies, CSRF checks and independent expiring MCP credentials verified locally. |
-| M2 Commerce | Catalogue filters, distance-based ETA, carts and simulated order lifecycle covered by integration tests. |
-| M3 Remote MCP | All eight exact typed tools; official SDK and Inspector verified previously. Fresh local standalone MCP acceptance passed all 8 sections. |
-| M4 Genie agent | Actual Groq 20B selected and added a catalogue dish; deterministic MCP quantity adjustment and less-spicy swap preserved exact quantity and cap, produced a fresh preview and placed one simulated order only after explicit yes. |
-| M5 Guardrails | Code-level diet/allergen, closed restaurant, hard budget, owner, expired/stale/replayed confirmation, >₹2,000 second approval and injected-description checks passed local tests. |
-| M6 Official intent evaluation | 40 attempted in rules mode, 35 strict passes, 5 strict failures, 0 errors and 0 detected constraint violations. Task success 87.5%; mean MCP calls 1.6; mean latency 119.3 ms; p95 201 ms; zero provider requests and ₹0 model cost for this rules-only run. |
-| Real model evidence | Earlier 8-case paced run: 6 passes, including 5 actual model-backed passes, 2 failures, stopped on rate limit. Latest targeted multi-turn regression: actual first draft used 2 provider requests (6,753 total tokens); explicit quantity, spice edit and approval used none. Full 25-case model-backed evaluation remains incomplete. Actual model billed cost not independently attested. |
-| Engineering | 150/150 backend tests, 49/49 frontend tests and successful production build including bonus features. Tests used a disposable local database. Public CI and current released revision must be checked after the owner pushes the new changes. |
-| Public demo | [Vercel](https://twiggy-genie-six-liard.vercel.app/) and [Render MCP](https://twiggy-genie-tvvg.onrender.com/mcp) passed earlier live smoke checks. Bonus changes require the additive group-order migration, redeployment and a new live smoke test before claiming live bonus credit. |
-| Bonus | Browser dictation and click-to-listen, Hinglish, a real shared group draft with host-only transfer and ordinary confirmation, and actual time-of-day catalogue suggestions. Tested with two accounts and simulated speech callbacks; device microphone/audio playback still requires hands-on validation. |
+| M1 Authentication | Signup, login/logout, persisted preferences, owned cart/order/conversation history, hashed passwords, persistent secure browser cookies, CSRF protection and separate expiring MCP credentials tested locally and browser flows verified live. |
+| M2 Commerce | Real catalogue filters, Haversine ETA, carts and simulated lifecycle tested; closed restaurants and unsafe dishes rejected. |
+| M3 Remote MCP | Eight exact typed tools, official SDK and Inspector tested; standalone 8/8 acceptance sections. Independent SDK exercised all eight on the public endpoint. |
+| M4 Genie agent | Groq-backed Hinglish preview and multi-turn quantity/spice edit regression verified; fresh review and explicit approval required, no invented orders. Obvious spam/unrelated queries redirect without tool/model use; repeated greetings handled. |
+| M5 Guardrails | Code-level diet/allergen, hard budget, ownership, closed status, stale/foreign/replayed ID, >2,000 second approval and injection tests passed. |
+| M6 Official intent evaluation | 40 attempted in rules mode, 35 strict passes, 5 strict failures, 0 errors and 0 detected violations. Task success 87.5%; mean MCP calls 1.6; mean latency 85.275 ms; p95 177 ms; zero provider requests and zero model cost for this rules-only run. |
+| Real model evidence | Earlier paced 8-case run: 6 passes, including 5 actual model-backed passes, 2 failures, stopped at rate limit. Targeted real Groq multi-turn regression and public Hinglish smoke passed. Full 25-case model-backed batch remains incomplete; actual model billed cost not independently attested. |
+| Engineering | 151/151 backend tests, 62/62 frontend tests and successful build on disposable local database. Public CI passed for functional release commit 2659454. |
+| Public demo | [Vercel](https://twiggy-genie-six-liard.vercel.app/) and [Render MCP](https://twiggy-genie-tvvg.onrender.com/mcp) tested using independent browser/SDK sessions. Live signup, login, Hinglish preview, cart, order tracking, cancellation, group and latest chat fixes passed. Uptime until 31 Jan cannot be guaranteed by a finite test. |
+| Bonus | Browser dictation and click-to-listen (API callback tests; physical mic/playback not independently checked), Hinglish, shared group draft with host-only transfer and ordinary confirmation, preference memory, SSE tracking, time-of-day suggestions based on IST. No weather feature. |
 
-The rules-mode strict failures were cases 5, 15, 20, 29 and 34, with unavailable or infeasible exact matches; safe clarification/alternatives are deliberately not counted as successful orders. Do not invent menu items or weaken allergies to raise the score.
+Strict rules failures were cases 5, 15, 20, 29 and 34 with unavailable/infeasible exact matches. The catalogue was not changed to raise the score. These are observed results, not a guarantee of the organizer's hidden tests.
 
-Use the signup form with a unique disposable test email/password and synthetic profile for the browser demo. The eval profile endpoint independently creates a fresh user for each case. Exact token request body:
+### Test logins and judge access
 
-~~~json
-{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+1. Open the public Vercel app in an incognito window. Use Sign up with a unique synthetic address such as `twiggy-demo-<unique>@example.test`, any test password of at least eight characters, and a synthetic address/profile (Bengaluru, vegetarian, peanut exclusion, budget 500).
+2. Sign out and log in with the same account. Each fresh signup has its own cart, order history and preferences. No shared production password is committed or required; there are no real payments or deliveries.
+3. For automated MCP testing, create a fresh isolated evaluator user on each run:
+
+~~~powershell
+$body = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json
+$token = (Invoke-RestMethod 'https://twiggy-genie-tvvg.onrender.com/api/eval/token' -Method Post -ContentType 'application/json' -Body $body).token
 ~~~
+
+Use the returned bearer token with `https://twiggy-genie-tvvg.onrender.com/mcp` via the SDK/Inspector. Never paste the token into GitHub.
 
 ### Exact MCP argument summary
 
@@ -426,4 +435,4 @@ Use the signup form with a unique disposable test email/password and synthetic p
 | track_order | order_id required |
 | cancel_order | order_id required |
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](docs/TESTING.md), [AI_USAGE.md](docs/AI_USAGE.md), and [dataset setup](data/README.md). Actual eval reports: [latest rules evaluation](evals/reports/release-audit-20261225-final-rules.md), [paced model evaluation](evals/reports/new-key-20261224.md). These are measured local results; the live website, cold start, incognito/mobile verification, final model-backed batch, personal review and submission are still pending. No commit or deployment performed.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](docs/TESTING.md), [AI_USAGE.md](docs/AI_USAGE.md), and [dataset setup](data/README.md). Actual eval reports: [latest rules evaluation](evals/reports/qa-20261226-chat-1721.md), [paced model evaluation](evals/reports/new-key-20261224.md). The owner completes submission and walkthrough personally. The measured results do not establish future uptime or a hidden-test score.
