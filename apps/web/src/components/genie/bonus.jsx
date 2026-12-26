@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { useRouter } from "@tanstack/react-router";
 import { Users, Copy, RefreshCw, Volume2, VolumeX, Clock3, ChevronRight, Plus, Minus, X, Link2, ShoppingBag, Utensils, Search, CheckCircle2, Wallet } from "lucide-react";
 import { Button } from "./ui";
 import { formatINR } from "./commerce";
@@ -49,7 +50,32 @@ function GroupBudget({group}) {
   </div>;
 }
 
-export function GroupOrderPanel({ actions, profile, busy }) {
+export function GroupOrderPanel(props) {
+  const router = useRouter({warn:false});
+  const lastHash = useRef(groupTokenFromHash());
+  const [revision,setRevision] = useState(0);
+  useEffect(()=>{
+    const sync=()=>{
+      const next=groupTokenFromHash();
+      if(next!==lastHash.current){
+        lastHash.current=next;
+        setRevision(n=>n+1);
+      }
+    };
+    window.addEventListener("hashchange",sync);
+    window.addEventListener("popstate",sync);
+    const unsubscribe=router?.history.subscribe(sync);
+    sync();
+    return ()=>{
+      window.removeEventListener("hashchange",sync);
+      window.removeEventListener("popstate",sync);
+      unsubscribe?.();
+    };
+  },[router]);
+  return <GroupOrderSession key={revision} {...props} onHashChange={value=>{lastHash.current=value;}}/>;
+}
+
+function GroupOrderSession({ actions, profile, cart, busy, onHashChange }) {
   const [token,setToken]=useState(()=>groupTokenFromHash());
   const [open,setOpen]=useState(()=>Boolean(groupTokenFromHash()));
   const [group,setGroup]=useState(null);
@@ -62,9 +88,16 @@ export function GroupOrderPanel({ actions, profile, busy }) {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [pending,setPending]=useState(false);
+  const [clearVersion,setClearVersion]=useState(null);
   const working=useRef(false),current=useRef(actions);current.current=actions;
+  const mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
+  const cartConflict=Boolean(group?.owner && cart?.items?.length && cart.restaurant?.id && cart.restaurant.id!==group.restaurant.id);
+  const confirmingClear=cartConflict && clearVersion!==null && clearVersion===cart.version;
   const accept=data=>setGroup(old=>!old || data.version>=old.version ? data : old);
   const changeHash=value=>{
+    if(!mounted.current)return;
+    onHashChange(value);
     const hash=value ? "#group="+value : "";
     window.history.replaceState(window.history.state,"",window.location.pathname+window.location.search+hash);
   };
@@ -100,14 +133,14 @@ export function GroupOrderPanel({ actions, profile, busy }) {
     try{accept(await actions.groupEdit({token,version:group.version,...data}));}
     catch(e){await actions.groupView(token).then(accept).catch(()=>{});throw e;}
   });
-  const leave=()=>{setToken("");setGroup(null);changeHash("");setRestaurants([]);setRestaurant("");setSearchedBudget(null);setQuery("");setError("");setNotice("");setOpen(false);};
+  const leave=()=>{setClearVersion(null);setToken("");setGroup(null);changeHash("");setRestaurants([]);setRestaurant("");setSearchedBudget(null);setQuery("");setError("");setNotice("");setOpen(false);};
   if(!actions.groupCreate)return null;
   const invite=token ? window.location.origin+"/genie#group="+token : "";
   const portions=group?.items.reduce((sum,item)=>sum+item.quantity,0) || 0;
   const visibleMenu=group?.menu?.filter(d=>d.name.toLowerCase().includes(query.trim().toLowerCase())) || [];
   const expiry=group?.expires_at ? new Date(group.expires_at).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit",timeZone:"Asia/Kolkata"})+" IST" : "";
   return <section className="group-feature" aria-label="Group order">
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root open={open} onOpenChange={value=>{setOpen(value);if(!value)setClearVersion(null);}}>
       <Dialog.Trigger asChild>
         <button type="button" className="group-feature-trigger" aria-label="Group order">
           <span className="group-feature-icon"><Users size={20}/></span>
@@ -157,8 +190,9 @@ export function GroupOrderPanel({ actions, profile, busy }) {
                   <label className="group-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search dishes" aria-label="Search group menu"/></label>
                   {visibleMenu.length ? <ul className="group-menu-list">{visibleMenu.map(d=>{
                     const quantity=group.items.find(item=>item.mine && item.dish_id===d.id)?.quantity || 0;
-                    return <li key={d.id} className="group-menu-item"><div className="group-menu-copy"><strong>{d.name}</strong><span>{formatINR(d.price)}</span>{d.allergens.length>0 && <small>Contains: {d.allergens.join(", ")}</small>}</div>
-                      <div className="group-quantity"><button type="button" aria-label={"Decrease "+d.name} disabled={pending || !quantity} onClick={()=>edit({dish_id:d.id,quantity:quantity-1})}><Minus size={14}/></button><span aria-label="Your quantity">{quantity}</span><button type="button" aria-label={"Add "+d.name} disabled={pending || quantity>=50} onClick={()=>edit({dish_id:d.id,quantity:quantity+1})}><Plus size={14}/></button></div>
+                    const overBudget=Number(group.total)+Number(d.price)>Number(group.max_total);
+                    return <li key={d.id} className="group-menu-item"><div className="group-menu-copy"><strong>{d.name}</strong><span>{formatINR(d.price)}</span>{d.allergens.length>0 && <small>Contains: {d.allergens.join(", ")}</small>}{overBudget && <small>Not enough group budget remaining</small>}</div>
+                      <div className="group-quantity"><button type="button" aria-label={"Decrease "+d.name} disabled={pending || !quantity} onClick={()=>edit({dish_id:d.id,quantity:quantity-1})}><Minus size={14}/></button><span aria-label="Your quantity">{quantity}</span><button type="button" aria-label={"Add "+d.name} disabled={pending || quantity>=50 || overBudget} onClick={()=>edit({dish_id:d.id,quantity:quantity+1})}><Plus size={14}/></button></div>
                     </li>;
                   })}</ul> : <div className="group-empty"><Utensils size={22}/><p>{query ? "No matching dishes." : "No safe menu items match the group preferences."}</p></div>}
                 </section>
@@ -173,13 +207,25 @@ export function GroupOrderPanel({ actions, profile, busy }) {
               </div>
             </>}
             {token && !group && !error && <div role="status" className="group-empty">Loading your group link...</div>}
+            {cartConflict && group.can_import && <div className="group-list-panel p-3 space-y-2" role="group" aria-label="Switch restaurants">
+              <p className="text-sm font-semibold">Your cart is from {cart.restaurant.name}.</p>
+              <p className="text-xs text-muted-foreground">Keep your current cart, or clear it to add this group's choices. Your group will stay unchanged.</p>
+              {confirmingClear ? <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={pending || busy} onClick={()=>run(async()=>{
+                  if(await actions.clearCart()===false)throw new Error("Could not clear the cart. Refresh and try again.");
+                  setClearVersion(null);
+                  setNotice("Cart cleared. You can now add the group to your cart.");
+                })}>Confirm clear cart</Button>
+                <Button type="button" variant="outline" disabled={pending} onClick={()=>setClearVersion(null)}>Keep my cart</Button>
+              </div> : <Button type="button" variant="outline" disabled={!actions.clearCart || pending || busy} onClick={()=>setClearVersion(cart.version)}>Clear cart to switch restaurant</Button>}
+            </div>}
             {notice && <p role="status" className="group-feedback"><CheckCircle2 size={15}/>{notice}</p>}
             {error && <p role="alert" className="group-feedback group-feedback-error">{error}</p>}
           </div>
           <footer className="group-dialog-footer">
             {token ? <>
               <button type="button" className="group-leave" disabled={pending} onClick={leave}>Leave group view</button>
-              {group?.owner ? <div className="group-footer-actions"><Button type="button" variant="outline" disabled={pending} onClick={()=>run(async()=>{await actions.groupClose(token);leave();})}>Close group</Button><Button type="button" disabled={pending || busy || !group.can_import} onClick={()=>run(async()=>{await actions.groupImport({token,version:group.version});leave();setNotice("Choices added to your cart. Use Review order to confirm before placing.");})}><ShoppingBag size={16}/> Add group to my cart</Button></div> : group && <span className="group-guest-note">The host will review and approve the order.</span>}
+              {group?.owner ? <div className="group-footer-actions"><Button type="button" variant="outline" disabled={pending} onClick={()=>run(async()=>{await actions.groupClose(token);leave();})}>Close group</Button><Button type="button" disabled={pending || busy || !group.can_import || cartConflict} onClick={()=>run(async()=>{await actions.groupImport({token,version:group.version});leave();setNotice("Choices added to your cart. Use Review order to confirm before placing.");})}><ShoppingBag size={16}/> Add group to my cart</Button></div> : group && <span className="group-guest-note">The host will review and approve the order.</span>}
             </> : <><span className="group-guest-note">Your invitation expires after two hours.</span><Button type="button" disabled={pending || busy || needsSearch || !restaurant} onClick={create}>Create group order <ChevronRight size={16}/></Button></>}
           </footer>
         </Dialog.Content>

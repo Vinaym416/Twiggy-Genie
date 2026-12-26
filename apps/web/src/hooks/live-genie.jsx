@@ -381,6 +381,7 @@ function SignedIn({ session, end, recheck, children }) {
     addDish: (id) => mutate("add", id, 1),
     changeQuantity: (id, q) => mutate("set", id, q),
     removeItem: (id) => mutate("remove", id),
+    clearCart: () => mutate("clear"),
     refreshCart: () => run(refreshCart),
     refreshOrders: () => run(refreshOrders),
     cancelOrder: (id) =>

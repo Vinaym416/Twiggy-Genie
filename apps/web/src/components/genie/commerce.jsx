@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ShoppingBag,
   Plus,
@@ -152,11 +153,15 @@ export function LiveCart({
   state,
   onQuantity,
   onRemove,
+  onClear,
   onReview,
   onRetry,
   busy = false,
 }) {
   const items = cart?.items || [];
+  const [clearVersion,setClearVersion]=useState(null);
+  const confirmingClear=clearVersion!==null && clearVersion===cart?.version;
+  const canClear=Boolean(onClear && !busy && !["offline","loading","error"].includes(state));
   return (
     <div className="cart-content">
       <div className="flex justify-between items-center">
@@ -242,6 +247,17 @@ export function LiveCart({
             {w}
           </p>
         ))}
+        {items.length > 0 && onClear && (
+          <div className="mt-4">
+            {confirmingClear ? <div className="text-xs space-y-2" role="group" aria-label="Confirm clearing cart">
+              <p>Remove all dishes from your cart? This will not place an order.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={!canClear} onClick={async()=>{if(await onClear()!==false)setClearVersion(null);}}>Confirm clear cart</Button>
+                <Button type="button" variant="outline" onClick={()=>setClearVersion(null)}>Keep my cart</Button>
+              </div>
+            </div> : <button type="button" className="text-xs underline text-muted-foreground" disabled={!canClear} onClick={()=>setClearVersion(cart.version)}>Clear cart</button>}
+          </div>
+        )}
         {items.length > 0 && (
           <div className="text-sm space-y-2 mt-5">
             {cart.charges?.map((c) => (

@@ -567,6 +567,7 @@ export function WorkspaceShell({ data = null }) {
     state: online ? model.cartState : "offline",
     onQuantity: actions.changeQuantity,
     onRemove: actions.removeItem,
+    onClear: actions.clearCart,
     onReview: () => {setCartOpen(false);actions.requestPreview?.();},
     onRetry: actions.refreshCart,
     busy,
@@ -635,7 +636,7 @@ export function WorkspaceShell({ data = null }) {
                   message="Genie is preparing ideas for your city and dietary preferences…"
                 />
               )}
-              <GroupOrderPanel actions={actions} profile={profile} busy={busy} />
+              <GroupOrderPanel actions={actions} profile={profile} cart={cart} busy={busy} />
               {!messages.length && (
                 <>
                   <section className="welcome">

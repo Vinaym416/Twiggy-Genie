@@ -638,7 +638,7 @@
   }
 }
 
-@media(max-width:1100px) and (min-width:768px) {
+@media(max-width:1100px) and (min-width:1024px) {
   .desktop-nav {
     width: 190px;
   }
@@ -674,7 +674,7 @@
   }
 }
 
-@media(max-width:767px) {
+@media(max-width:1023px) {
 
   .desktop-nav,
   .desktop-cart {
@@ -825,6 +825,9 @@
     padding: 24px 0;
   }
 
+}
+
+@media(max-width:767px) {
   .auth-layout {
     display: block;
   }
@@ -1100,17 +1103,19 @@
   overflow-y: auto;
 }
 
-@media(max-width:767px) {
+@media(max-width:1023px) {
   .workspace-frame .composer-area {
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
 
-@media(max-width:767px) {
+@media(max-width:1023px) {
   .desktop-utilities {
     display: none;
   }
+}
 
+@media(max-width:767px) {
   .account-header {
     padding: 20px 24px;
   }
