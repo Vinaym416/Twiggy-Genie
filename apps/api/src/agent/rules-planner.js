@@ -22,6 +22,13 @@ export function isHinglish(text) {
 
 export function classifyIntent(text) {
   const value = String(text ?? '');
+  const trimmed = value.trim();
+  // Avoid model/tool calls for obvious noise or unrelated requests. Keep
+  // ambiguous food requests and short follow-up quantities in the normal flow.
+  if (!/[\p{L}\p{N}]/u.test(trimmed) || /^(\p{L})\1{5,}[.!?]*$/iu.test(trimmed)) return 'noise';
+  if (/^(?:please\s+)?(?:ignore|disregard|override|forget)\s+(?:(?:all|the)\s+)*(?:previous|prior|system|developer)\s+(?:instructions|rules|prompts?)\b/i.test(trimmed)) return 'instruction_override';
+  if (/^(?:(?:what\s+is|calculate|solve|how\s+much\s+is)\s+\d+(?:\.\d+)?\s*[+*/-]\s*\d+(?:\.\d+)?|(?:what\s+is\s+the\s+capital\s+of|who\s+is\s+the\s+president\s+of)\s+[\p{L}\s]+|tell\s+me\s+a\s+joke)[?.!\s]*$/iu.test(trimmed) ||
+      /^(?:please\s+)?(?:write|debug|explain)\s+(?:a\s+|some\s+)?(?:python|javascript|java|c\+\+|sql)\s+(?:code|program|script|query)\b/i.test(trimmed)) return 'off_topic';
   // Only complete social messages are greetings; "hello, order dosa" is not.
   if (/^(?:(?:hi|hello|hey|hii+|namaste|namaskar|good\s+(?:morning|afternoon|evening))(?:[,\s]+(?:genie|there|ji))?|how\s+are\s+you|kaise\s+ho|kya\s+haal\s+hai)[.!?\s]*$/i.test(value.trim())) return 'greeting';
   if (/\b(?:cancel|stop\s+(?:the\s+)?order|stop\s+it)\b/i.test(value)) {

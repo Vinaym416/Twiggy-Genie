@@ -386,6 +386,7 @@ export function Composer({
         id="message"
         placeholder="Tell me what you’re craving…"
         rows={2}
+        maxLength={2000}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={busy}
@@ -547,19 +548,35 @@ export function WorkspaceShell({ data = null }) {
     busy,
   } = model;
   const [draft, setDraft] = useState("");
+  const sending = useRef(false);
   const [notice, setNotice] = useState("");
   const [cartOpen, setCartOpen] = useState(false);
   const online = useConnectivity();
   const now = usePreviewClock();
-  const submit = async (text) => {
+  const submit = async (text, fromComposer = false) => {
+    if (busy || sending.current) return;
     if ((!connected && !model.recommendationEnabled) || !actions.sendMessage) {
       setNotice(
         "Genie is temporarily unavailable. Please try again shortly.",
       );
       return;
     }
-    const sent = await actions.sendMessage(text);
-    if (sent !== false) setDraft("");
+    if (text.length > 2000) {
+      setNotice("Please keep your message within 2,000 characters.");
+      return;
+    }
+    sending.current = true;
+    setNotice("");
+    if (fromComposer) setDraft("");
+    try {
+      const sent = await actions.sendMessage(text);
+      if (sent === false && fromComposer) setDraft(current => current || text);
+    } catch {
+      if (fromComposer) setDraft(current => current || text);
+      setNotice("Your message could not be sent. Please try again.");
+    } finally {
+      sending.current = false;
+    }
   };
   const cartQuantity = (cart?.items || []).reduce((sum, item) => sum + item.quantity, 0);
   const cartProps = {
@@ -735,7 +752,7 @@ export function WorkspaceShell({ data = null }) {
             <Composer
               value={draft}
               onChange={setDraft}
-              onSubmit={submit}
+              onSubmit={text => submit(text, true)}
               busy={busy}
               offline={!online}
               onStop={actions.stop}

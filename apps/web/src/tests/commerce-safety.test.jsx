@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { CheckoutPreview, TrackingTimeline, LiveCart } from '../components/genie/commerce';
-import { ConversationFeed, AccountMenu } from '../components/genie/workspace';
+import { ConversationFeed, AccountMenu, WorkspaceShell } from '../components/genie/workspace';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { serverSlug, shellQuote } from '../components/genie/connect';
 afterEach(cleanup);
@@ -66,4 +66,27 @@ it('shows upcoming delivery stages without claiming they are completed', () => {
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax','5');
   expect(screen.getAllByText('Upcoming')).toHaveLength(3);
   expect(screen.getByText('On the way')).toBeVisible();
+});
+
+
+it('clears the composer immediately, blocks duplicate sends and restores failed text', async () => {
+  let resolve;
+  const sendMessage=vi.fn(()=>new Promise(done=>{resolve=done;}));
+  const route=createRootRoute({component:()=> <WorkspaceShell data={{connected:true,actions:{sendMessage},messages:[],conversations:[],cart:{items:[]},status:'ready'}}/>});
+  const router=createRouter({routeTree:route,history:createMemoryHistory({initialEntries:['/']})});
+  render(<RouterProvider router={router}/>);
+  const input=await screen.findByRole('textbox',{name:'Message Genie'});
+  fireEvent.change(input,{target:{value:'Hello'}});
+  fireEvent.click(screen.getByRole('button',{name:'Send message'}));
+  expect(input).toHaveValue('');
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  fireEvent.change(input,{target:{value:'another message'}});
+  fireEvent.click(screen.getByRole('button',{name:'Send message'}));
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  await act(async()=>resolve(true));
+  expect(input).toHaveValue('another message');
+  fireEvent.click(screen.getByRole('button',{name:'Send message'}));
+  expect(input).toHaveValue('');
+  await act(async()=>resolve(false));
+  await waitFor(()=>expect(input).toHaveValue('another message'));
 });
